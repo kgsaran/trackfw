@@ -28,7 +28,7 @@ REQ: docs/req/REQ-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-
 > Dependencies: none. Blocks all implementation.
 
 ### ML-0A — Threat model (hades-tf)
-**Status:** ⬜ Pending
+**Status:** ✅ Done
 **Files affected:** `docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencode.md` (novo)
 **Fontes:**
 - REQ-2026-11-24;
@@ -66,13 +66,30 @@ REQ: docs/req/REQ-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-
   documentação pública, com a origem declarada.
 
 **Acceptance criteria:**
-- [ ] as quatro seções respondidas com evidência medida ou citada, não com afirmação de uma linha
-- [ ] nenhuma linha de implementação escrita
+- [x] as quatro seções respondidas com evidência medida ou citada, não com afirmação de uma linha
+- [x] nenhuma linha de implementação escrita
+
+### ML-0B — Semântica do hook async e `parentID` de fork no OpenCode (hades-tf)
+**Status:** 🔄 In progress
+**Motivo:** a auditoria do ML-0A deixou a Q2 sem dado em dois pontos.
+- O ML-0A confirmou que o callback `execute.before` do V2 *aceita* `Promise`. Não confirmou que uma promise
+  **rejeitada** bloqueia a ferramenta. Hoje `checkTools` nega lançando exceção num callback síncrono. Tornar o hook
+  async move todos os guards, inclusive o de credencial, para esse caminho. Se a rejeição só for registrada em log,
+  o guard de credencial passa a falhar aberto.
+- Sessão criada por fork recebe `parentID`? (marcado [NM] no ML-0A)
+- O export V1 (`server`) não tem predicado de subagente equivalente; falta mapear o que o V1 oferece.
+
+**Files affected:** `docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencode.md` (seção nova "ML-0B")
+**Acceptance criteria:**
+- [ ] resposta com citação de fonte (arquivo@tag:linha) para: rejeição de promise no `execute.before` do V2 bloqueia
+      ou não a ferramenta; fork define ou não `parentID`; o que o hook V1 expõe para distinguir subagente
+- [ ] nenhuma sessão de modelo aberta; nenhuma linha de implementação escrita
 
 **Wave gates:**
 ```bash
 test -f docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencode.md
 grep -q "Residual" docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencode.md
+grep -q "## ML-0B" docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencode.md
 ```
 
 ## Wave 1 — Implementation (derived from REQ criteria)
