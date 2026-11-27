@@ -317,13 +317,14 @@ func assertZeroMatcherWarnings(t *testing.T) {
 
 // TestClaudeGuardHookMatcherWarning_CanonicalOutputZeroWarnings calls InjectClaudeHooks
 // on a fresh temp dir and asserts that validateClaudeGuardHookMatcherWarnings produces
-// zero warnings. The generated settings.json includes groups "Read" and "Write|Edit"
-// with guard commands but without "Bash" in the matcher — the fix must not flag them.
+// zero warnings. The generated settings.json includes groups "Read" and
+// "Write|Edit|MultiEdit|NotebookEdit" with guard commands but without "Bash" in
+// the matcher — the fix must not flag them.
 //
 // Reconciliação: afirma que a regra de aviso de matcher é silenciosa para a saída
-// canônica de InjectClaudeHooks, incluindo grupos Read e Write|Edit que contêm guard
-// mas não contêm "Bash" no matcher — esses grupos não precisam de cobertura PowerShell
-// porque endereçam ferramentas de leitura/escrita, não shells (issue #530).
+// canônica de InjectClaudeHooks, incluindo grupos Read e Write|Edit|MultiEdit|NotebookEdit
+// que contêm guard mas não contêm "Bash" no matcher — esses grupos não precisam de
+// cobertura PowerShell porque endereçam ferramentas de leitura/escrita, não shells (issue #530).
 //
 // Adicionalmente, afirma que ao trocar o matcher do grupo de shell de "Bash|PowerShell"
 // para "Bash", exatamente 2 avisos são emitidos (um por fase com grupo de shell+guard),
@@ -334,7 +335,7 @@ func TestClaudeGuardHookMatcherWarning_CanonicalOutputZeroWarnings(t *testing.T)
 		t.Fatalf("InjectClaudeHooks: %v", err)
 	}
 
-	// Non-vacuity: verify that "Read" and "Write|Edit" groups with guard ARE present
+	// Non-vacuity: verify that "Read" and "Write|Edit|MultiEdit|NotebookEdit" groups with guard ARE present
 	// in the generated file. If they are absent, "zero warnings" is trivially true and
 	// the test does not prove that the fix suppresses those specific groups.
 	settingsPath := filepath.Join(dir, ".claude", "settings.json")
@@ -380,7 +381,7 @@ func TestClaudeGuardHookMatcherWarning_CanonicalOutputZeroWarnings(t *testing.T)
 				switch matcher {
 				case "Read":
 					foundReadGroup = true
-				case "Write|Edit":
+				case "Write|Edit|MultiEdit|NotebookEdit":
 					foundWriteEditGroup = true
 				}
 			}
@@ -390,7 +391,7 @@ func TestClaudeGuardHookMatcherWarning_CanonicalOutputZeroWarnings(t *testing.T)
 		t.Fatal("non-vacuity: no 'Read' group with guard found in generated settings.json — fix cannot be tested")
 	}
 	if !foundWriteEditGroup {
-		t.Fatal("non-vacuity: no 'Write|Edit' group with guard found in generated settings.json — fix cannot be tested")
+		t.Fatal("non-vacuity: no 'Write|Edit|MultiEdit|NotebookEdit' group with guard found in generated settings.json — fix cannot be tested")
 	}
 
 	// With the canonical output (shell groups use "Bash|PowerShell"), the rule must

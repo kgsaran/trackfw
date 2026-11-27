@@ -41,11 +41,13 @@ type WriteScopeLease struct {
 const frozenMarker = "<!-- trackfw:frozen -->"
 
 // writeScopeWriteTools is the set of tool names that the guard intercepts.
-// §Z of Wave 0: Write|Edit|NotebookEdit is a list-exact matcher (| is separator, not regex).
+// §Z of Wave 0 / E1 (REQ-2026-11-24): Write|Edit|MultiEdit|NotebookEdit is a list-exact matcher
+// (| is separator, not regex). MultiEdit added in E1 (ADR-2026-11-24 Emenda 1).
 // DO NOT use a regexp here — the comparison is exact tool_name equality.
 var writeScopeWriteTools = map[string]struct{}{
 	"Write":        {},
 	"Edit":         {},
+	"MultiEdit":    {},
 	"NotebookEdit": {},
 }
 
@@ -470,7 +472,7 @@ func extractStringField(root map[string]json.RawMessage, key string) (string, er
 }
 
 // extractToolInputPath extracts the relevant file path from tool_input.
-// For Write and Edit: tool_input.file_path
+// For Write, Edit and MultiEdit: tool_input.file_path
 // For NotebookEdit: tool_input.notebook_path
 // Returns error if tool_input is absent, the field is absent, or the value is not a string.
 func extractToolInputPath(root map[string]json.RawMessage, toolName string) (string, error) {

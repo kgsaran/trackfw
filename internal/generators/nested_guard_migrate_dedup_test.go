@@ -401,9 +401,9 @@ func TestNestedD14Arms_Claude(t *testing.T) {
 		if n := countNestedEntries(data, "PreToolUse", "Read", guardCredentialCmdPSPOSIX); n != 1 {
 			t.Errorf("ArmA: expected 1 cred in PreToolUse/Read, got %d", n)
 		}
-		// Write|Edit: exactly 1 canonical.
-		if n := countNestedEntries(data, "PreToolUse", "Write|Edit", guardCredentialCmdPSPOSIX); n != 1 {
-			t.Errorf("ArmA: expected 1 cred in PreToolUse/Write|Edit, got %d", n)
+		// Write|Edit|MultiEdit|NotebookEdit: exactly 1 canonical.
+		if n := countNestedEntries(data, "PreToolUse", writeScopeMatcher, guardCredentialCmdPSPOSIX); n != 1 {
+			t.Errorf("ArmA: expected 1 cred in PreToolUse/%s, got %d", writeScopeMatcher, n)
 		}
 	})
 
@@ -451,9 +451,9 @@ func TestNestedD14Arms_Claude(t *testing.T) {
 		if n := countNestedEntries(data, "PreToolUse", "Read", guardCredentialCmdPSPOSIX); n != 1 {
 			t.Errorf("ArmB(D15): expected 1 cred in PreToolUse/Read, got %d", n)
 		}
-		// Write|Edit: PRESENT.
-		if n := countNestedEntries(data, "PreToolUse", "Write|Edit", guardCredentialCmdPSPOSIX); n != 1 {
-			t.Errorf("ArmB(D15): expected 1 cred in PreToolUse/Write|Edit, got %d", n)
+		// Write|Edit|MultiEdit|NotebookEdit: PRESENT.
+		if n := countNestedEntries(data, "PreToolUse", writeScopeMatcher, guardCredentialCmdPSPOSIX); n != 1 {
+			t.Errorf("ArmB(D15): expected 1 cred in PreToolUse/%s, got %d", writeScopeMatcher, n)
 		}
 	})
 
@@ -732,9 +732,9 @@ func TestDedup_Claude_D14Revised_ReadWriteAlwaysPresent(t *testing.T) {
 	if !helperHasClaudeHook(data, "PreToolUse", "Read", guardCredentialCmdPSPOSIX) {
 		t.Error("D15/Claude: cred guard must be present in Read pair")
 	}
-	// Write|Edit: present.
-	if !helperHasClaudeHook(data, "PreToolUse", "Write|Edit", guardCredentialCmdPSPOSIX) {
-		t.Error("D15/Claude: cred guard must be present in Write|Edit pair")
+	// Write|Edit|MultiEdit|NotebookEdit: present.
+	if !helperHasClaudeHook(data, "PreToolUse", writeScopeMatcher, guardCredentialCmdPSPOSIX) {
+		t.Error("D15/Claude: cred guard must be present in Write|Edit|MultiEdit|NotebookEdit pair")
 	}
 	// PostToolUse Read: present.
 	if !helperHasClaudeHook(data, "PostToolUse", "Read", guardCredentialCmdPSPOSIX) {

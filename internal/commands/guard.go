@@ -199,7 +199,7 @@ frozen list.
 
 Allowed  → exit 0 (nothing printed)
 Denied   → exit 2, reason to stderr
-No-op    → exit 0 (tool_name outside Write|Edit|NotebookEdit, or outside a trackfw project)
+No-op    → exit 0 (tool_name outside Write|Edit|MultiEdit|NotebookEdit, or outside a trackfw project)
 
 Positional arguments are not accepted.`,
 		Args: func(cmd *cobra.Command, args []string) error {

@@ -350,7 +350,9 @@ func InjectClaudeHooks(rootDir string) error {
 	// guard command (ADR-2026-10-04 D2 revised).
 	// Note: legacy entries only ever used "Bash" as matcher; "Read"/"Write|Edit"
 	// migration is kept for completeness but is a no-op on pre-ML-2A configs.
-	for _, matcher := range []string{"Bash", "Read", "Write|Edit"} {
+	// writeScopeMatcher is included to migrate entries that already use the new E2 matcher
+	// but carry an old command form (edge case from partial upgrades).
+	for _, matcher := range []string{"Bash", "Read", "Write|Edit", writeScopeMatcher} {
 		migrateHookCommand(hooks["PreToolUse"], matcher, legacyBareCredGuardCmd, guardCredentialCmdPSPOSIX)
 		migrateHookCommand(hooks["PreToolUse"], matcher, legacyClaudeCredGuardCmd, guardCredentialCmdPSPOSIX)
 		migrateHookCommand(hooks["PostToolUse"], matcher, legacyBareCredGuardCmd, guardCredentialCmdPSPOSIX)
@@ -365,7 +367,8 @@ func InjectClaudeHooks(rootDir string) error {
 	// REQ-2026-10-20: also migrate D11 revised pré-REQ-2026-10-20 (without emulate -R sh prefix) → REQ-2026-10-20 forms.
 	// Must run BEFORE migrateGuardHookMatcher so that legacy commands are already
 	// in current form when the all-guard renaming logic inspects them.
-	for _, matcher := range []string{claudeShellMatcher, "Bash", "Read", "Write|Edit"} {
+	// writeScopeMatcher is included for the same edge-case reason as in the ML-2A loop above.
+	for _, matcher := range []string{claudeShellMatcher, "Bash", "Read", "Write|Edit", writeScopeMatcher} {
 		migrateHookCommand(hooks["PreToolUse"], matcher, legacyD2CredentialCmdPSPOSIX, guardCredentialCmdPSPOSIX)
 		migrateHookCommand(hooks["PostToolUse"], matcher, legacyD2CredentialCmdPSPOSIX, guardCredentialCmdPSPOSIX)
 		migrateHookCommand(hooks["PreToolUse"], matcher, legacyD11CredentialCmdPSPOSIX, guardCredentialCmdPSPOSIX)
@@ -401,13 +404,27 @@ func InjectClaudeHooks(rootDir string) error {
 	migrateGuardHookMatcher(hooks["PostToolUse"], "Bash", claudeShellMatcher,
 		guardCredentialCmdPSPOSIX)
 
+	// E1/E2 (REQ-2026-11-24 / ADR-2026-11-24 Emenda 1): rename old credential and write-scope
+	// matchers to the new unified matcher "Write|Edit|MultiEdit|NotebookEdit" (writeScopeMatcher).
+	// Must run BEFORE the D13 dedup so duplicates that arise from the rename are collapsed below.
+	// Note: command migration above (lines 353–385) already normalized commands to current form,
+	// so guardCmds can match against the current command strings.
+	migrateGuardHookMatcher(hooks["PreToolUse"], "Write|Edit", writeScopeMatcher,
+		guardCredentialCmdPSPOSIX)
+	migrateGuardHookMatcher(hooks["PostToolUse"], "Write|Edit", writeScopeMatcher,
+		guardCredentialCmdPSPOSIX)
+	migrateGuardHookMatcher(hooks["PreToolUse"], "Write|Edit|NotebookEdit", writeScopeMatcher,
+		guardWriteScopeCmdPSPOSIX)
+
 	// D13 dedup (ADR-2026-10-04 adendo 2026-10-23, REQ-2026-10-23): after all legacy
 	// migrations above, collapse any duplicate guard entries (produced when a file had N
 	// different legacy forms for the same pair) to exactly one per (event, matcher) pair.
 	// Must run AFTER migrateGuardHookMatcher so "Bash" envelopes are already renamed to
 	// claudeShellMatcher. We also cover the remaining "Bash" matcher for mixed envelopes
 	// that migrateGuardHookMatcher left untouched (user hook co-located with guard).
-	for _, m := range []string{claudeShellMatcher, "Bash", "Read", "Write|Edit"} {
+	// writeScopeMatcher is included to deduplicate entries that result from the E1/E2 rename
+	// above (e.g. a partial upgrade that already added the new matcher before the rename runs).
+	for _, m := range []string{claudeShellMatcher, "Bash", "Read", "Write|Edit", writeScopeMatcher} {
 		hooks["PreToolUse"] = migrateDedupGuardInNestedArray(hooks["PreToolUse"], m, guardCredentialCmdPSPOSIX, guardforms.CredentialLegacyPSPOSIX)
 		hooks["PostToolUse"] = migrateDedupGuardInNestedArray(hooks["PostToolUse"], m, guardCredentialCmdPSPOSIX, guardforms.CredentialLegacyPSPOSIX)
 	}
@@ -422,9 +439,11 @@ func InjectClaudeHooks(rootDir string) error {
 	// consults global to skip or remove project-scope entries. Guard runs twice
 	// per event on machines with global installed (~12 ms accepted cost, D15).
 	hooks["PreToolUse"] = mergeClaudeHookArray(hooks["PreToolUse"], claudeShellMatcher, guardCredentialCmdPSPOSIX)
-	// Read/Write|Edit coverage (ADR-2026-08-06 emenda 7, 2026-08-08): always present.
+	// Read and write-tool coverage (ADR-2026-08-06 emenda 7, 2026-08-08 / E2 REQ-2026-11-24): always present.
+	// E2: credential guard write pair uses writeScopeMatcher ("Write|Edit|MultiEdit|NotebookEdit"),
+	// same value as the write-scope guard, so both guards co-locate in the same hook group.
 	hooks["PreToolUse"] = mergeClaudeHookArray(hooks["PreToolUse"], "Read", guardCredentialCmdPSPOSIX)
-	hooks["PreToolUse"] = mergeClaudeHookArray(hooks["PreToolUse"], "Write|Edit", guardCredentialCmdPSPOSIX)
+	hooks["PreToolUse"] = mergeClaudeHookArray(hooks["PreToolUse"], writeScopeMatcher, guardCredentialCmdPSPOSIX)
 
 	// Git branch guard (ROADMAP-2026-08-14 ML-3A / ML-2A / ML-5A / D15):
 	// shell pair only — git branch guard has no Read/Write coverage.
@@ -436,10 +455,13 @@ func InjectClaudeHooks(rootDir string) error {
 	// D15 PostToolUse: always emit shell-pair credential guard.
 	hooks["PostToolUse"] = mergeClaudeHookArray(hooks["PostToolUse"], claudeShellMatcher, guardCredentialCmdPSPOSIX)
 	hooks["PostToolUse"] = mergeClaudeHookArray(hooks["PostToolUse"], "Read", guardCredentialCmdPSPOSIX)
-	hooks["PostToolUse"] = mergeClaudeHookArray(hooks["PostToolUse"], "Write|Edit", guardCredentialCmdPSPOSIX)
+	// E2: PostToolUse write-tool pair uses writeScopeMatcher (same as PreToolUse).
+	hooks["PostToolUse"] = mergeClaudeHookArray(hooks["PostToolUse"], writeScopeMatcher, guardCredentialCmdPSPOSIX)
 
-	// Write-scope guard (ADR-2026-10-23 D3, ML-3A): PreToolUse only, matcher
-	// Write|Edit|NotebookEdit (list exact — §Z Wave 0; do NOT use Edit.* which is a regex).
+	// Write-scope guard (ADR-2026-10-23 D3, ML-3A / E1 REQ-2026-11-24): PreToolUse only, matcher
+	// Write|Edit|MultiEdit|NotebookEdit (list exact — §Z Wave 0 / E1; do NOT use Edit.* which is a regex).
+	// mergeClaudeHookArray co-locates the write-scope guard in the same group as the credential guard
+	// (writeScopeMatcher above); no additional separate group is created.
 	// No PostToolUse, no cmd.exe form, no Read coverage.
 	hooks["PreToolUse"] = mergeClaudeHookArray(hooks["PreToolUse"], writeScopeMatcher, guardWriteScopeCmdPSPOSIX)
 
@@ -531,9 +553,11 @@ const (
 	guardCredentialGlobalCmdCmdExe = guardforms.CredentialGlobalCurrentCmdExe
 
 	// writeScopeMatcher is the exact list matcher for write-scope guard hooks.
-	// Must match Write, Edit and NotebookEdit — list-exact, not regex (§Z Wave 0).
+	// Must match Write, Edit, MultiEdit and NotebookEdit — list-exact, not regex (§Z Wave 0).
+	// MultiEdit added in E1 (ADR-2026-11-24 Emenda 1 / REQ-2026-11-24).
+	// Same value is used for the credential guard write pair (E2).
 	// NEVER use "Edit.*": that is a JavaScript regex catching everything starting with "Edit".
-	writeScopeMatcher = "Write|Edit|NotebookEdit"
+	writeScopeMatcher = "Write|Edit|MultiEdit|NotebookEdit"
 
 	// claudeShellMatcher is the single canonical matcher for Claude Code shell-tool
 	// guard hooks (git-branch and credential). Claude Code names its primary shell tool

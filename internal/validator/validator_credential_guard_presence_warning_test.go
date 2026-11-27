@@ -124,7 +124,7 @@ func TestCredentialGuardPresenceWarning_Claude_TodosPresentes(t *testing.T) {
     "PreToolUse": [
       {"matcher": "Bash|PowerShell", "hooks": [{"type": "command", "command": "`+credCmd+`"}]},
       {"matcher": "Read", "hooks": [{"type": "command", "command": "`+credCmd+`"}]},
-      {"matcher": "Write|Edit", "hooks": [{"type": "command", "command": "`+credCmd+`"}]}
+      {"matcher": "Write|Edit|MultiEdit|NotebookEdit", "hooks": [{"type": "command", "command": "`+credCmd+`"}]}
     ]
   }
 }`)

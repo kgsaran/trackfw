@@ -880,7 +880,8 @@ var credentialGuardRequiredEntries = []credentialGuardRequiredEntry{
 		events: []credentialGuardRequiredEvent{
 			{hookEvent: "PreToolUse", matcher: "Bash|PowerShell"},
 			{hookEvent: "PreToolUse", matcher: "Read"},
-			{hookEvent: "PreToolUse", matcher: "Write|Edit"},
+			// E2 (REQ-2026-11-24): Write|Edit|MultiEdit|NotebookEdit replaces Write|Edit.
+			{hookEvent: "PreToolUse", matcher: "Write|Edit|MultiEdit|NotebookEdit"},
 		},
 		warnOnly: true,
 		schema:   hookCmdSchemaNested,

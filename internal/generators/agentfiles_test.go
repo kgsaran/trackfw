@@ -131,22 +131,22 @@ func TestInjectClaudeHooks_MergeAndIdempotent(t *testing.T) {
 
 	hooks, _ := data["hooks"].(map[string]interface{})
 	pr, _ := hooks["PreToolUse"].([]interface{})
-	// ML-5A: a pre-existing "Bash" matcher entry (third-party hook) stays under
-	// its original "Bash" key; guard hooks go under "Bash|PowerShell" in a
-	// separate entry: 6 PreToolUse entries total:
+	// ML-5A / E1/E2 (REQ-2026-11-24): a pre-existing "Bash" matcher entry (third-party hook)
+	// stays under its original "Bash" key; guard hooks go under "Bash|PowerShell" in a
+	// separate entry: 5 PreToolUse entries total:
 	// -- {Bash: [other.sh]}, {Bash|PowerShell: [credential-guard, git-branch-guard]},
 	// {AskUserQuestion: [signal.sh]}, {Read: [credential-guard.sh]},
-	// {Write|Edit: [credential-guard.sh]} (ML-5A / REQ-2026-09-05),
-	// {Write|Edit|NotebookEdit: [write-scope-guard]} (ML-3A / ADR-2026-10-23).
-	if len(pr) != 6 {
-		t.Errorf("expected 6 PreToolUse entries (Bash=other, Bash|PowerShell=guards, AskUserQuestion, Read, Write|Edit, Write|Edit|NotebookEdit), got %d", len(pr))
+	// {Write|Edit|MultiEdit|NotebookEdit: [credential-guard, write-scope-guard]} (E1/E2).
+	if len(pr) != 5 {
+		t.Errorf("expected 5 PreToolUse entries (Bash=other, Bash|PowerShell=guards, AskUserQuestion, Read, Write|Edit|MultiEdit|NotebookEdit=cred+write-scope), got %d", len(pr))
 	}
-	if !helperHasClaudeHook(data, "PreToolUse", "Write|Edit|NotebookEdit", guardWriteScopeCmdPSPOSIX) {
-		t.Error("PreToolUse[Write|Edit|NotebookEdit] → write-scope guard missing (ML-3A)")
+	if !helperHasClaudeHook(data, "PreToolUse", writeScopeMatcher, guardWriteScopeCmdPSPOSIX) {
+		t.Error("PreToolUse[Write|Edit|MultiEdit|NotebookEdit] → write-scope guard missing (ML-3A/E1)")
 	}
 	post, _ := hooks["PostToolUse"].([]interface{})
 	// PostToolUse: 4 entries — {Bash|PowerShell: [credential-guard]},
-	// {AskUserQuestion: [cleanup.sh]}, {Read: [credential-guard]}, {Write|Edit: [credential-guard]}
+	// {AskUserQuestion: [cleanup.sh]}, {Read: [credential-guard]},
+	// {Write|Edit|MultiEdit|NotebookEdit: [credential-guard]} (E2 / REQ-2026-11-24)
 	if len(post) != 4 {
 		t.Errorf("expected 4 PostToolUse entries, got %d", len(post))
 	}
@@ -212,8 +212,8 @@ func TestInjectClaudeHooks_MigratesLegacyRelativeCredentialGuardCommand(t *testi
 	if !helperHasClaudeHook(data, "PreToolUse", "Read", guardCredentialCmdPSPOSIX) {
 		t.Error("PreToolUse[Read] was not upgraded to the inline trackfw guard credential command")
 	}
-	if !helperHasClaudeHook(data, "PostToolUse", "Write|Edit", guardCredentialCmdPSPOSIX) {
-		t.Error("PostToolUse[Write|Edit] was not upgraded to the inline trackfw guard credential command")
+	if !helperHasClaudeHook(data, "PostToolUse", writeScopeMatcher, guardCredentialCmdPSPOSIX) {
+		t.Error("PostToolUse[Write|Edit|MultiEdit|NotebookEdit] was not upgraded to the inline trackfw guard credential command")
 	}
 
 	// No duplicate hooks left behind inside the migrated matcher entries: exactly
@@ -339,11 +339,11 @@ func TestInjectClaudeHooks_ReadWriteEditMatchersRegisteredForCredentialGuard(t *
 	if !helperHasClaudeHook(data, "PostToolUse", "Read", guardCredentialCmdPSPOSIX) {
 		t.Error("PostToolUse[Read] → credential-guard missing")
 	}
-	if !helperHasClaudeHook(data, "PreToolUse", "Write|Edit", guardCredentialCmdPSPOSIX) {
-		t.Error("PreToolUse[Write|Edit] → credential-guard missing (Write/Edit tool calls never reach the guard without this entry)")
+	if !helperHasClaudeHook(data, "PreToolUse", writeScopeMatcher, guardCredentialCmdPSPOSIX) {
+		t.Error("PreToolUse[Write|Edit|MultiEdit|NotebookEdit] → credential-guard missing (Write/Edit/MultiEdit/NotebookEdit calls never reach the guard without this entry)")
 	}
-	if !helperHasClaudeHook(data, "PostToolUse", "Write|Edit", guardCredentialCmdPSPOSIX) {
-		t.Error("PostToolUse[Write|Edit] → credential-guard missing")
+	if !helperHasClaudeHook(data, "PostToolUse", writeScopeMatcher, guardCredentialCmdPSPOSIX) {
+		t.Error("PostToolUse[Write|Edit|MultiEdit|NotebookEdit] → credential-guard missing")
 	}
 }
 
@@ -1652,6 +1652,69 @@ func TestInjectClaudeHooks_MigratesLegacyBashMatcherToClaudeShellMatcher(t *test
 	}
 	if helperHasClaudeHook(data, "PostToolUse", "Bash", guardCredentialCmdPSPOSIX) {
 		t.Error("PostToolUse[Bash] still has credential-guard after migration — expected it to be removed")
+	}
+}
+
+// TestInjectClaudeHooks_MigratesE1E2OldMatchers asserts that InjectClaudeHooks migrates
+// the pre-E1/E2 credential matcher ("Write|Edit") and the pre-E1 write-scope matcher
+// ("Write|Edit|NotebookEdit") to the new unified matcher ("Write|Edit|MultiEdit|NotebookEdit").
+//
+// What this test asserts (E1/E2 / REQ-2026-11-24): after the matcher upgrade, the generated
+// settings.json contains credential AND write-scope guards in one merged group under the new
+// matcher, and no entries under the old matchers remain.
+func TestInjectClaudeHooks_MigratesE1E2OldMatchers(t *testing.T) {
+	dir := t.TempDir()
+	agentHome := t.TempDir()
+	t.Setenv("HOME", agentHome)
+	t.Setenv("USERPROFILE", agentHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+
+	// Simulate a pre-E1/E2 settings.json: credential on "Write|Edit", write-scope on "Write|Edit|NotebookEdit".
+	legacy := map[string]interface{}{
+		"hooks": map[string]interface{}{
+			"PreToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Write|Edit",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+				map[string]interface{}{
+					"matcher": "Write|Edit|NotebookEdit",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardWriteScopeCmdPSPOSIX}},
+				},
+			},
+			"PostToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Write|Edit",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+			},
+		},
+	}
+	helperWriteJSON(t, filepath.Join(dir, ".claude", "settings.json"), legacy)
+
+	if err := InjectClaudeHooks(dir); err != nil {
+		t.Fatalf("InjectClaudeHooks failed: %v", err)
+	}
+
+	data := helperReadJSON(t, filepath.Join(dir, ".claude", "settings.json"))
+
+	// After migration: both commands present under the new unified matcher.
+	if !helperHasClaudeHook(data, "PreToolUse", writeScopeMatcher, guardCredentialCmdPSPOSIX) {
+		t.Errorf("PreToolUse[%s] credential-guard missing after E2 matcher migration", writeScopeMatcher)
+	}
+	if !helperHasClaudeHook(data, "PreToolUse", writeScopeMatcher, guardWriteScopeCmdPSPOSIX) {
+		t.Errorf("PreToolUse[%s] write-scope-guard missing after E1 matcher migration", writeScopeMatcher)
+	}
+	if !helperHasClaudeHook(data, "PostToolUse", writeScopeMatcher, guardCredentialCmdPSPOSIX) {
+		t.Errorf("PostToolUse[%s] credential-guard missing after E2 matcher migration", writeScopeMatcher)
+	}
+
+	// Old matchers must be absent after migration.
+	if helperHasClaudeHook(data, "PreToolUse", "Write|Edit", guardCredentialCmdPSPOSIX) {
+		t.Error("PreToolUse[Write|Edit] credential-guard still present after E2 migration — old matcher should be gone")
+	}
+	if helperHasClaudeHook(data, "PreToolUse", "Write|Edit|NotebookEdit", guardWriteScopeCmdPSPOSIX) {
+		t.Error("PreToolUse[Write|Edit|NotebookEdit] write-scope-guard still present after E1 migration — old matcher should be gone")
 	}
 }
 

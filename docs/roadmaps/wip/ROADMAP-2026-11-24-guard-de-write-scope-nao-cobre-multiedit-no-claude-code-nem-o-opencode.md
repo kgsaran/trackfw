@@ -99,7 +99,7 @@ grep -q "## ML-0B" docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencod
 > O ML-1C, do arquiteto, roda depois deles, porque depende do binário com os dois MLs.
 
 ### ML-1A — Claude Code: `MultiEdit` e `NotebookEdit` nos matchers de escrita (apolo-tf)
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Decisão:** ADR-2026-11-24, Emenda 1, itens E1, E2 e E4.
 **Files affected:**
 - `internal/guard/writescope.go`: o mapa `writeScopeWriteTools` recebe `"MultiEdit"`. Atualizar o comentário da
@@ -136,24 +136,24 @@ grep -q "## ML-0B" docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencod
 - `internal/opencodeplugin/` e `internal/generators/opencode_plugin*.go`, que são do ML-1B.
 
 **Acceptance criteria:**
-- [ ] Write-scope, braço: `tool_name=MultiEdit` com `agent_id` e `file_path` congelado dá rc=2 (hoje dá rc=0).
+- [x] Write-scope, braço: `tool_name=MultiEdit` com `agent_id` e `file_path` congelado dá rc=2 (hoje dá rc=0).
   - Contra-braço 1: `MultiEdit` com `agent_id` e caminho livre dá rc=0.
   - Contra-braço 2: `NotebookRead` e `Read` com `agent_id` e caminho congelado dão rc=0.
-- [ ] Guard de credencial: para cada caso existente de `Write` que o guard nega, o equivalente `MultiEdit` dá o mesmo
+- [x] Guard de credencial: para cada caso existente de `Write` que o guard nega, o equivalente `MultiEdit` dá o mesmo
       rc, e o equivalente `NotebookEdit` também.
   - Schema `MultiEdit`: `file_path` + `edits[{old_string,new_string,replace_all}]`, com o sinal em
     `edits[0].new_string`.
   - Schema `NotebookEdit`: `notebook_path` + `new_source`.
   - O teste declara o campo que carregou o sinal.
-- [ ] Gerador:
+- [x] Gerador:
   - um projeto novo recebe só o matcher novo (credencial em Pre e Post, write-scope em Pre);
   - um `settings.json` com os matchers antigos sai do `update` com exatamente uma entrada por guard e evento, e zero
     com matcher antigo.
-- [ ] Validador:
+- [x] Validador:
   - matcher novo dá 0 findings de write-scope e de presença de credencial;
   - matcher antigo do write-scope dá `write_scope_not_wired` com o texto de desatualizado (E4).
-- [ ] Todo teste novo declara no relatório, em uma frase, a conclusão que afirma.
-- [ ] `make parity-rest` rc=0, porque o script mudou.
+- [x] Todo teste novo declara no relatório, em uma frase, a conclusão que afirma.
+- [x] `make parity-rest` rc=0, porque o script mudou.
 
 ### ML-1B — OpenCode: write-scope pelo plugin (apolo-tf)
 **Status:** 🔄 In progress

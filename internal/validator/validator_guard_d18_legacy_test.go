@@ -204,7 +204,7 @@ func TestD18WriteScopeWarning_LegacyFormEmitsMigrationNotice(t *testing.T) {
 	t.Cleanup(config.Reset)
 
 	writeFile(t, dir, ".claude/settings.json",
-		nestedClaudeSettingsJSON("Write|Edit|NotebookEdit", guardforms.LegacyD18WriteScopePSPOSIX))
+		nestedClaudeSettingsJSON("Write|Edit|MultiEdit|NotebookEdit", guardforms.LegacyD18WriteScopePSPOSIX))
 
 	warnings := validateWriteScopeWiringD18LegacyMigration()
 
@@ -229,7 +229,7 @@ func TestD18WriteScopeWarning_CurrentFormSilent(t *testing.T) {
 	t.Cleanup(config.Reset)
 
 	writeFile(t, dir, ".claude/settings.json",
-		nestedClaudeSettingsJSON("Write|Edit|NotebookEdit", guardforms.WriteScopeCurrentPSPOSIX))
+		nestedClaudeSettingsJSON("Write|Edit|MultiEdit|NotebookEdit", guardforms.WriteScopeCurrentPSPOSIX))
 
 	warnings := validateWriteScopeWiringD18LegacyMigration()
 
@@ -272,11 +272,42 @@ func TestD18WriteScopeWarning_LegacyFormNotAViolation(t *testing.T) {
 	t.Cleanup(config.Reset)
 
 	writeFile(t, dir, ".claude/settings.json",
-		nestedClaudeSettingsJSON("Write|Edit|NotebookEdit", guardforms.LegacyD18WriteScopePSPOSIX))
+		nestedClaudeSettingsJSON("Write|Edit|MultiEdit|NotebookEdit", guardforms.LegacyD18WriteScopePSPOSIX))
 
 	violations := validateWriteScopeWiring()
 
 	if len(violations) != 0 {
 		t.Errorf("D18 legacy write-scope form should not produce a write_scope_not_wired violation; got %v", violations)
+	}
+}
+
+// TestE4_OldMatcherEmitsDesatualizadoMessage asserts that settings.json with the
+// pre-E1 write-scope matcher ("Write|Edit|NotebookEdit") and a valid write-scope
+// command produces an "outdated matcher" message from validateWriteScopeWiring,
+// not a "missing" message.
+//
+// Reconciliation (E4 / REQ-2026-11-24): when writeScopeHookLegacyMatcher is detected,
+// validateWriteScopeWiring must emit a "desatualizado" message rather than "missing" —
+// if the old matcher were treated as absent, the message would say "missing" and this
+// test would fail.
+func TestE4_OldMatcherEmitsDesatualizadoMessage(t *testing.T) {
+	dir := t.TempDir()
+	chdir(t, dir)
+	t.Cleanup(config.Reset)
+
+	// Old matcher (pre-E1) with current write-scope command.
+	writeFile(t, dir, ".claude/settings.json",
+		nestedClaudeSettingsJSON("Write|Edit|NotebookEdit", guardforms.WriteScopeCurrentPSPOSIX))
+
+	msgs := validateWriteScopeWiring()
+
+	const wantSubstr = "outdated matcher"
+	if !hasWarning(msgs, wantSubstr) {
+		t.Errorf("expected message containing %q; got %v", wantSubstr, msgs)
+	}
+	// Must NOT say "missing" — the hook exists but has an old matcher.
+	const dontWant = "missing trackfw guard write-scope"
+	if hasWarning(msgs, dontWant) {
+		t.Errorf("message should not say %q for old matcher; got %v", dontWant, msgs)
 	}
 }

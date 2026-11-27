@@ -81,11 +81,11 @@ const (
 
 	// WriteScopeCurrentPSPOSIX is the canonical write-scope guard command for the
 	// POSIX/PS shell family (used by Claude Code via settings.json PreToolUse).
-	// Matcher: Write|Edit|NotebookEdit (list exact, §Z of Wave 0 / ADR-2026-10-23).
+	// Matcher: Write|Edit|MultiEdit|NotebookEdit (list exact, §Z of Wave 0 / ADR-2026-10-23 / E1 REQ-2026-11-24).
 	// No cmd.exe form: Claude Code runs PreToolUse hooks under Git Bash or PowerShell
 	// on Windows, never cmd.exe (see README "Windows"); claudeShellMatcher
 	// (`Bash|PowerShell`) names the tool matchers, not the executing shell.
-	// write-scope is wired only in the Write|Edit|NotebookEdit envelope, which is
+	// write-scope is wired only in the Write|Edit|MultiEdit|NotebookEdit envelope, which is
 	// never executed by cmd.exe.
 	// D18 ML-2I (REQ-2026-11-13): six-segment preamble (see CredentialCurrentPSPOSIX).
 	WriteScopeCurrentPSPOSIX = `set ErrorActionPreference Continue -Force -WhatIf:0 -Confirm:0; set ConfirmPreference None -Force -WhatIf:0 -Confirm:0; set +eu; null=/dev/null; Set-StrictMode -Off 2>$null; emulate -R sh 2>$null; $LASTEXITCODE=2 2>$null; trackfw guard write-scope; LASTEXITCODE=$((2*!!$?)); $LASTEXITCODE=2*!!$LASTEXITCODE 2>$null; exit $LASTEXITCODE`
