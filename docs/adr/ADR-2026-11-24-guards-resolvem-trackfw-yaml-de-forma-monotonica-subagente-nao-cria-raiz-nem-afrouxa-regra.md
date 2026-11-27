@@ -135,3 +135,60 @@ decidem permissão de subagente. Ficam fora.
   de cada escrita. Rejeitada.
 - **Só congelar `.claude/trackfw.yaml`:** deixa diretório, caixa e outros subdiretórios. Rejeitada.
 - **Só `IsRegular()` em `findProjectRoot`:** não pega a caixa e quebra yaml por symlink. Rejeitada.
+
+## Emenda 1 (2026-11-27) — cobertura de ferramenta: `MultiEdit`, `NotebookEdit` e OpenCode (REQ-2026-11-24, #707)
+
+Fonte: `docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencode.md` (ML-0A e ML-0B).
+
+Esta emenda fecha os residuais R-5 e R-6 da seção Consequences e substitui o item **`MultiEdit`**, cuja premissa caiu
+na issue #707: a ferramenta continua ativa na camada de permissão do Claude Code 2.1.319.
+
+**E1 — `MultiEdit` em todo matcher de escrita do Claude Code.**
+- O write-scope passa a usar o matcher `Write|Edit|MultiEdit|NotebookEdit`.
+- O mapa `writeScopeWriteTools` recebe `MultiEdit`, que usa o campo `file_path`.
+- A lista continua exata. `Edit.*` e qualquer outra regex seguem proibidas (§Z).
+
+**E2 — o guard de credencial ganha `MultiEdit` e `NotebookEdit` (Q1).**
+- O matcher `Write|Edit` (Pre e PostToolUse) passa a `Write|Edit|MultiEdit|NotebookEdit`. A causa é a mesma da E1, e a
+  Regra Dura manda tratar as duas na mesma REQ.
+- O `trackfw update` migra as entradas com matcher antigo, seguindo o precedente do `migrateGuardHookMatcher` no #528
+  (`Bash` → `Bash|PowerShell`):
+  - credencial: `Write|Edit` → novo;
+  - write-scope: `Write|Edit|NotebookEdit` → novo.
+- Depois da migração sobra exatamente uma entrada por guard. Não fica entrada duplicada (Cenário D).
+- O validador e o gerador mudam na mesma entrega. Mudar só o gerador gera falso positivo em toda instalação, e isso
+  foi medido (Cenário C).
+
+**E3 — `patch`/`apply_patch` no OpenCode: verificação por alvo (Q3, opção A).**
+- O plugin chama `write-scope` uma vez para cada alvo que `extractPatchTargets` devolver:
+  - `Add`, `Update`, `Delete` e `Move to`;
+  - `+++`/`---` e `diff --git`;
+  - `rename from/to` e `copy from/to`.
+- O primeiro `deny` encerra com recusa. Nenhum alvo deixa de ser verificado.
+- Contra o `git apply -pN` (N5), cada alvo de cabeçalho unificado ou git também é verificado com 1 a k componentes
+  iniciais removidos, re-enraizado em `projectDir`.
+  - Uma varredura de menções no texto livre foi **rejeitada** para o write-scope. Falso positivo medido: só o
+    `docs/cli-parity.md` cita `.claude/settings.json` 27 vezes.
+  - O re-enraizamento só nega quando um sufixo cai num caminho congelado. Para subagente, isso já é desejado pela D1
+    (`trackfw.yaml` aninhado).
+- Patch sem alvo extraível continua sendo recusado (F5 do `selfProtect`).
+- Parsing em Go (opção B) foi rejeitado: não tem precedente em `internal/guard/` e seria superfície nova. Cobertura
+  parcial (opção C) foi rejeitada: contradiz o AC2 da REQ e deixa um defeito conhecido aberto.
+
+**E4 — mensagem do `write_scope_not_wired` (Q4).** Quando existe um hook do write-scope com matcher antigo, a mensagem
+diz "matcher desatualizado" e manda rodar `trackfw update`. Não diz "ausente". A severidade não muda.
+
+**E5 — predicado de subagente no OpenCode (Q2).**
+- **V2 (`setup`):**
+  - o hook `execute.before` passa a async; o ML-0B mediu que uma promise rejeitada bloqueia como o throw síncrono;
+  - é subagente quando `ctx.session.get(event.sessionID)` tem `parentID != null && fork == null`. O fork também grava
+    `parentID`, por isso o `mode` do agente foi rejeitado como critério;
+  - quando é subagente, o payload leva `agent_id = event.sessionID` e `agent_type = event.agent`;
+  - se a consulta da sessão falhar ou devolver vazio, a chamada é tratada como subagente (fail-closed).
+- **V1 (`server`, OpenCode 1.x, ainda suportado):**
+  - se o `PluginInput` do V1 expõe `client.session.get`, o predicado é `parentID != null`. O V1 não tem `fork`, então
+    um fork de sessão principal é tratado como subagente. É o residual Rd-8, que falha fechado;
+  - se o V1 não expõe esse método, o payload V1 vai sem `agent_id`. É o residual Rd-8b, que cobre só os caminhos
+    congelados para toda sessão;
+  - o ML-1B confirma qual dos dois casos vale, pela fonte v1.19.5.
+

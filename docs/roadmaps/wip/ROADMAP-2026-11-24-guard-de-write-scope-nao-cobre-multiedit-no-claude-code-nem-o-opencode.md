@@ -70,7 +70,7 @@ REQ: docs/req/REQ-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-
 - [x] nenhuma linha de implementação escrita
 
 ### ML-0B — Semântica do hook async e `parentID` de fork no OpenCode (hades-tf)
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Motivo:** a auditoria do ML-0A deixou a Q2 sem dado em dois pontos.
 - O ML-0A confirmou que o callback `execute.before` do V2 *aceita* `Promise`. Não confirmou que uma promise
   **rejeitada** bloqueia a ferramenta. Hoje `checkTools` nega lançando exceção num callback síncrono. Tornar o hook
@@ -81,9 +81,11 @@ REQ: docs/req/REQ-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-
 
 **Files affected:** `docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencode.md` (seção nova "ML-0B")
 **Acceptance criteria:**
-- [ ] resposta com citação de fonte (arquivo@tag:linha) para: rejeição de promise no `execute.before` do V2 bloqueia
+- [x] resposta com citação de fonte (arquivo@tag:linha) para: rejeição de promise no `execute.before` do V2 bloqueia
       ou não a ferramenta; fork define ou não `parentID`; o que o hook V1 expõe para distinguir subagente
-- [ ] nenhuma sessão de modelo aberta; nenhuma linha de implementação escrita
+- [x] nenhuma sessão de modelo aberta; nenhuma linha de implementação escrita
+**Auditoria:** as respostas do V2 e do fork têm citação e foram aceitas. Já a leitura do V1 como "hipotético" foi
+recusada: o OpenCode 1.x segue publicado e o plugin o suporta. A decisão está na E5 do ADR, e o ML-1B a confirma.
 
 **Wave gates:**
 ```bash
@@ -92,5 +94,189 @@ grep -q "Residual" docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencod
 grep -q "## ML-0B" docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencode.md
 ```
 
-## Wave 1 — Implementation (derived from REQ criteria)
-> Dependencies: none
+## Wave 1 — Implementation
+> Dependencies: Wave 0 auditada (ML-0A e ML-0B). ML-1A e ML-1B tocam arquivos disjuntos e rodam em paralelo.
+> O ML-1C, do arquiteto, roda depois deles, porque depende do binário com os dois MLs.
+
+### ML-1A — Claude Code: `MultiEdit` e `NotebookEdit` nos matchers de escrita (apolo-tf)
+**Status:** ⬜ Pending
+**Decisão:** ADR-2026-11-24, Emenda 1, itens E1, E2 e E4.
+**Files affected:**
+- `internal/guard/writescope.go`: o mapa `writeScopeWriteTools` recebe `"MultiEdit"`. Atualizar o comentário da
+  linha 44. Em `extractToolInputPath`, `MultiEdit` usa `file_path`.
+- `internal/generators/agentfiles.go`:
+  - `writeScopeMatcher` (linha 536) passa a `"Write|Edit|MultiEdit|NotebookEdit"`;
+  - o matcher do guard de credencial em Pre (427) e Post (439) passa ao mesmo valor;
+  - os loops de dedup e legado (353, 368, 410) passam a reconhecer o matcher antigo e o novo;
+  - migração de matcher no padrão de `migrateGuardHookMatcher` (#528): credencial `Write|Edit` → novo, e write-scope
+    `Write|Edit|NotebookEdit` → novo, em Pre e Post.
+- `internal/validator/validator_write_scope_wiring.go`:
+  - `writeScopeWiringMatcher` passa ao novo valor;
+  - com o matcher antigo e o comando canônico, a mensagem do `write_scope_not_wired` diz que o matcher está
+    desatualizado e manda rodar `trackfw update`, sem dizer "ausente". Severidade inalterada.
+- `internal/validator/validator_credential_guard.go`: o evento obrigatório `Write|Edit` (linha 883) passa ao novo
+  valor.
+- Só comentários: `internal/guardforms/guard_generations.go` (84, 88) e `internal/commands/guard.go` (202).
+- Testes que afirmam o valor antigo:
+  - `internal/commands/guard_write_scope_test.go`;
+  - `internal/generators/agentfiles_test.go`;
+  - `internal/generators/guard_d18_migration_test.go`;
+  - `internal/generators/nested_guard_migrate_dedup_test.go`;
+  - `internal/validator/validator_credential_guard_presence_warning_test.go`;
+  - `internal/validator/validator_guard_d18_legacy_test.go`;
+  - `internal/validator/validator_guard_hook_concordance_external_test.go`;
+  - `internal/validator/validator_test.go`;
+  - mais os testes novos.
+- `scripts/check-gates-falsify.sh`: o fixture `s47_write_claude_guard_hook` (linha 1391) passa ao novo matcher.
+
+**Proibido:**
+- `internal/pathguard/testdata/corpus-pre-fix/`, que é um fixture congelado;
+- `.claude/settings.json` deste repositório, que é do ML-1C;
+- `docs/`;
+- `internal/opencodeplugin/` e `internal/generators/opencode_plugin*.go`, que são do ML-1B.
+
+**Acceptance criteria:**
+- [ ] Write-scope, braço: `tool_name=MultiEdit` com `agent_id` e `file_path` congelado dá rc=2 (hoje dá rc=0).
+  - Contra-braço 1: `MultiEdit` com `agent_id` e caminho livre dá rc=0.
+  - Contra-braço 2: `NotebookRead` e `Read` com `agent_id` e caminho congelado dão rc=0.
+- [ ] Guard de credencial: para cada caso existente de `Write` que o guard nega, o equivalente `MultiEdit` dá o mesmo
+      rc, e o equivalente `NotebookEdit` também.
+  - Schema `MultiEdit`: `file_path` + `edits[{old_string,new_string,replace_all}]`, com o sinal em
+    `edits[0].new_string`.
+  - Schema `NotebookEdit`: `notebook_path` + `new_source`.
+  - O teste declara o campo que carregou o sinal.
+- [ ] Gerador:
+  - um projeto novo recebe só o matcher novo (credencial em Pre e Post, write-scope em Pre);
+  - um `settings.json` com os matchers antigos sai do `update` com exatamente uma entrada por guard e evento, e zero
+    com matcher antigo.
+- [ ] Validador:
+  - matcher novo dá 0 findings de write-scope e de presença de credencial;
+  - matcher antigo do write-scope dá `write_scope_not_wired` com o texto de desatualizado (E4).
+- [ ] Todo teste novo declara no relatório, em uma frase, a conclusão que afirma.
+- [ ] `make parity-rest` rc=0, porque o script mudou.
+
+### ML-1B — OpenCode: write-scope pelo plugin (apolo-tf)
+**Status:** ⬜ Pending
+**Decisão:** ADR-2026-11-24, Emenda 1, itens E3 e E5.
+**Files affected:**
+- `internal/opencodeplugin/trackfw-guard.js`;
+- testes em `internal/opencodeplugin/opencodeplugin_test.go`, `internal/opencodeplugin/opencodeplugin_jsruntime_test.go`
+  e `internal/guard/opencode_test.go`;
+- `internal/generators/opencode_plugin_test.go` e `internal/validator/validator_opencode_plugin_test.go`, só se
+  afirmarem o conteúdo antigo do plugin. Liste no relatório cada um que tocar.
+
+**Actions:**
+1. Em `checkTools`, o ramo `FILE_WRITE_TOOLS` chama `runGuard("write-scope", ...)` depois do `credential`.
+   - `write` vira `tool_name: "Write"` e `edit` vira `tool_name: "Edit"`.
+   - O `file_path` absoluto sai de `filePath`/`path`, pela normalização que `runGuard` já faz.
+2. `patch` e `apply_patch` fazem uma chamada `write-scope` com `tool_name: "Write"` para cada alvo de
+   `extractPatchTargets`: `Add`, `Update`, `Delete`, `Move to`, `+++`/`---`, `diff --git`, `rename from/to` e
+   `copy from/to`.
+   - Para alvos de cabeçalho unificado ou git, verifique também cada sufixo com 1 a k componentes iniciais removidos,
+     re-enraizado em `projectDir` (N5).
+   - O primeiro deny lança a exceção.
+   - A varredura de menções no texto livre **não** entra no write-scope.
+3. O hook V2 (`setup`) passa a async. O predicado de subagente é:
+   `s = await ctx.session.get(event.sessionID); sub = s == null || (s.parentID != null && s.fork == null)`.
+   - Se a consulta lançar exceção, `sub = true` (fail-closed).
+   - Com `sub` verdadeiro, o payload leva `agent_id: event.sessionID` e `agent_type: event.agent`.
+   - Confirme a forma exata de `ctx.session.get` na fonte `anomalyco/opencode@v2.3.2`
+     (`packages/plugin/src/promise/plugin.ts`) e cite no relatório.
+4. Hook V1 (`server`): confirme na fonte `v1.19.5` (`packages/plugin/src/index.ts`) se `PluginInput` expõe
+   `client.session.get` e com qual assinatura.
+   - Se expõe: o predicado é `parentID != null`, com o mesmo fail-closed (residual Rd-8: fork vira subagente).
+   - Se não expõe: o V1 segue sem `agent_id` (Rd-8b), e o relatório diz isso.
+5. A ordem é `selfProtect`, depois `credential`, depois `write-scope`. Nenhum comportamento existente do guard de
+   credencial muda.
+
+**Proibido:**
+- os arquivos do ML-1A: `internal/guard/writescope.go`, `internal/generators/agentfiles.go` e `internal/validator/*`
+  fora de `validator_opencode_plugin*`;
+- `scripts/`, `docs/`, `.claude/` e `~/.config/opencode`;
+- sessão de modelo do OpenCode.
+
+**Acceptance criteria:**
+- [ ] Runtime JS (`opencodeplugin_jsruntime_test.go`), por ferramenta, com braço e contra-braço:
+  - subagente (`parentID`, sem `fork`) em `.claude/settings.json`: `write` e `edit` são negados;
+  - sessão principal (sem `parentID`): permitido;
+  - fork de sessão principal (`parentID` com `fork`, só V2): permitido;
+  - subagente em caminho livre: permitido;
+  - consulta de sessão que lança exceção: nega em caminho congelado e permite em caminho livre.
+- [ ] Patch de subagente:
+  - com dois alvos e o congelado na 2ª posição: negado;
+  - `Delete File`, `Move to` ou `rename from` em caminho congelado: negado;
+  - `+++ z/.claude/settings.json`: negado;
+  - patch só com caminhos livres: permitido.
+- [ ] Os vetores V957–V966 do AC1 da REQ-2026-11-23 que se aplicam são exercitados pelo plugin em contexto de
+      subagente, com o mesmo rc medido no ML-0A §3 para o payload do Claude Code.
+- [ ] Os testes existentes do guard de credencial e do `selfProtect` continuam verdes, sem editar nenhuma asserção.
+- [ ] Todo teste novo declara no relatório, em uma frase, a conclusão que afirma.
+
+### ML-1C — Artefatos do próprio repositório e contrato (zeus)
+**Status:** ⬜ Pending
+**Dependencies:** ML-1A e ML-1B auditados.
+**Files affected:**
+- `.claude/settings.json` deste repositório: matchers novos, iguais à saída do gerador;
+- `docs/cli-parity.md`: matcher do write-scope e do guard de credencial, cobertura do OpenCode; R-5 e R-6 deixam de
+  ser residuais;
+- ADR-2026-11-24, seção Consequences: os itens `MultiEdit` e OpenCode passam a apontar para a Emenda 1.
+
+**Acceptance criteria:**
+- [ ] `./bin/trackfw validate` neste repositório sai sem `write_scope_not_wired` e sem aviso de presença do guard de
+      credencial
+- [ ] `docs/cli-parity.md` não lista R-5 nem R-6 como residual aberto
+
+**Wave gates:**
+```bash
+go build ./...
+go vet ./...
+go test ./internal/guard/ ./internal/generators/ ./internal/validator/ ./internal/opencodeplugin/ ./internal/commands/ ./internal/guardforms/
+go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
+```
+
+## Wave 2 — Revisão independente
+> Dependencies: Wave 1 completa. ML-2A e ML-2B escrevem arquivos distintos e rodam em paralelo.
+
+### ML-2A — Red team (hades-tf)
+**Status:** ⬜ Pending
+**Files affected:** `docs/seguranca/2026-11-27-red-team-write-scope-multiedit-opencode.md` (novo)
+**Acceptance criteria:**
+- [ ] tentativas de contorno medidas no binário da branch, com rc por tentativa:
+  - grafia de ferramenta;
+  - payload `MultiEdit` sem `file_path`;
+  - matcher duplicado depois do `update`;
+  - patch com alvo ofuscado (aspas git, octal, `./`, `..`, caixa);
+  - sessão sem `parentID` escrevendo fora;
+  - fork no V2.
+- [ ] todo achado tem severidade e correção proposta, ou é residual declarado com o motivo
+
+### ML-2B — Revisão de qualidade (hefesto-tf)
+**Status:** ⬜ Pending
+**Files affected:** `docs/qualidade/2026-11-27-revisao-write-scope-multiedit-opencode.md` (novo)
+**Acceptance criteria:**
+- [ ] cada teste novo do ML-1A e do ML-1B confrontado com a frase de reconciliação do relatório
+- [ ] mutação manual dos pontos de decisão; cada uma reprova ao menos um teste:
+  - tirar `MultiEdit` do mapa;
+  - tirar `&& fork == null`;
+  - parar no primeiro alvo do patch.
+
+**Wave gates:**
+```bash
+test -f docs/seguranca/2026-11-27-red-team-write-scope-multiedit-opencode.md
+test -f docs/qualidade/2026-11-27-revisao-write-scope-multiedit-opencode.md
+```
+
+## Wave 3 — Gate final
+> Dependencies: Wave 2 completa, achados corrigidos ou declarados.
+
+### ML-3A — `make quality` e CI (zeus)
+**Status:** ⬜ Pending
+**Acceptance criteria:**
+- [ ] `make quality` rc=0 com a máquina ociosa, lendo o log inteiro
+- [ ] CI verde no PR, inclusive `windows-full-suites`
+
+**Wave gates:**
+```bash
+go build ./...
+./bin/trackfw validate
+```

@@ -1,6 +1,7 @@
 # Memory Index — Hades (Security, trackfw)
 
 - [ls alias glyph creates wrong path — use mktemp directly](feedback_ls_alias_glyph_creates_wrong_path.md) — $(ls -d) captures eza glyph, mkdir creates stray dirs in repo; always use mktemp return value directly
+- [OpenCode v2: server export dead code; fork sets parentID; correct predicate parentID!=null && fork==null](project_opencode_v2_server_export_dead_code_fork_parentid.md) — found 2026-11-27 ML-0B; async execute.before safe (Effect.tryPromise); V1 fork FP undistinguishable but LOW (dead code under v2.x)
 
 - [update harness advisory: once per catalog target, no WARN token](project_update_harness_advisory_catalog_target.md) — fix in `harnessCatalogTarget` (update.go:2669); `UpdateOptions` has no stderr writer → os.Pipe needed for counter-arm; "move to UpdateHarness top" fires advisory on guard-only runs
 - [parseLsRemoteSymref second field vector gap](project_parselsremotesymref_second_field_vector_gap.md) — missing test vector `\trefs/heads/HEAD` lets HasSuffix mutation survive; LOW severity; found ML-2A 2026-10-30

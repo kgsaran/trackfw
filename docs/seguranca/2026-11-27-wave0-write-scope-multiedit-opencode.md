@@ -466,3 +466,167 @@ Replicar a cobertura de patch para o write-scope exige decisão de design (§1.7
 
 **Q4 — Mensagem do `write_scope_not_wired`: distinguir "ausente" de "desatualizado"?**  
 Após o fix, projetos com o matcher antigo `Write|Edit|NotebookEdit` receberão `"missing trackfw guard write-scope"`, o que é confuso quando o hook existe mas está desatualizado. O implementador deve avaliar se a mensagem deve distinguir os dois casos — ou se a instrução `run trackfw update` é suficiente.
+
+---
+
+## ML-0B — Semântica do hook async e `parentID` de fork no OpenCode
+
+> Fonte: leitura de source tarball `anomalyco/opencode@v2.3.2` extraído em sessão. Nenhuma sessão
+> de modelo aberta. Citações no formato `arquivo@tag:linha`.
+
+### Q1 — Rejeição de promise no `execute.before` V2 bloqueia a ferramenta?
+
+**Resposta:** Sim. Uma promise rejeitada no hook `execute.before` V2 bloqueia a chamada da
+ferramenta com o mesmo efeito de um throw síncrono. A conversão do callback para async é segura.
+
+**Evidência:**
+
+`packages/plugin/src/promise/adapter.ts@v2.3.2:693-699`:
+
+```typescript
+// Only execute.before may reject a call; a rejection fails that call alone, like an Effect hook.
+const toolHook: {
+  readonly [Name in keyof ToolHooks]: (run: () => Promise<void>) => Effect.Effect<void, ToolFailures[Name]>
+} = {
+  "execute.before": (run) => Effect.tryPromise({ try: run, catch: toolError }),
+  "execute.after": (run) => Effect.promise(run),
+}
+```
+
+O adaptador envolve o callback no `Effect.tryPromise` — tanto exceções síncronas quanto promises
+rejeitadas são capturadas e convertidas em `Tool.Error` via `toolError` (linhas 688-692). O
+`execute.after` usa `Effect.promise` (sem `catch`), portanto uma rejeição ali torna-se defect, não
+erro do canal de falha — mas isso não afeta o guard, que só usa `execute.before`.
+
+`packages/core/src/plugin/hooks.ts@v2.3.2:88-95` (função `trigger`):
+
+```typescript
+const trigger: Interface["trigger"] = Effect.fnUntraced(function* (domain, name, event) {
+  for (const entry of callbacks.get(key(domain, name)) ?? []) {
+    if (entry.options?.providerID !== undefined && ...) continue
+    const result: Effect.Effect<void, Failures[typeof domain][typeof name]> = entry.callback(event)
+    yield* result   // ← failure channel propagado aqui; bloqueia a ferramenta
+  }
+  return event
+})
+```
+
+O `yield* result` propaga o canal de falha do Effect: um `Tool.Error` retornado pelo adaptador
+encerra o `for` e rejeita a chamada antes de a ferramenta executar. O comportamento é idêntico ao
+throw síncrono atual de `checkTools` — só o mecanismo de transporte muda (canal de falha do Effect
+vs exceção JS).
+
+**Conclusão para o ML-1B:** o hook em `trackfw-guard.js:676` pode ser convertido de callback
+síncrono para async sem mudança de semântica de bloqueio.
+
+---
+
+### Q2 — Fork recebe `parentID`? O predicado `parentID != null` produz falso positivo?
+
+**Resposta:** Sim, fork define `parentID`. O predicado `parentID != null` sozinho produz falso
+positivo para forks. O predicado correto é `parentID != null && fork == null`.
+
+**Evidência:**
+
+`packages/schema/src/session.ts@v2.3.2:32-39` — `Session.Info` declara `parentID` e `fork` como
+campos opcionais **separados**:
+
+```typescript
+export const Info = Schema.Struct({
+  id: ID,
+  parentID: ID.pipe(optional),    // ← definido tanto em subagente quanto em fork
+  fork: Schema.Struct({           // ← definido SOMENTE em fork, nunca em subagente criado via Session.create
+    sessionID: ID,
+    boundary: ForkBoundary,
+  }).pipe(optional),
+  ...
+})
+```
+
+`packages/core/src/session.ts@v2.3.2:379-382` — a operação `fork` publica `SessionEvent.Forked`
+com `parentID: parent.id`:
+
+```typescript
+yield* bus.publish(SessionEvent.Forked, {
+  sessionID,
+  parentID: parent.id,     // ← fork define parentID
+  boundary: { ... },
+  ...inherited,
+})
+```
+
+A criação de subagente usa `Session.create({parentID: context.sessionID})` e publica
+`SessionEvent.Created` — sem o campo `fork`. O banco carrega os dois campos de colunas separadas
+(`packages/core/src/session/info.ts@v2.3.2`), confirmando que a separação é de armazenamento, não
+apenas de schema.
+
+**Resultado:** um fork de sessão primária tem `parentID != null` e `fork != null`; um subagente
+despachado tem `parentID != null` e `fork == null`. O predicado correto para "é subagente e não é
+fork" é:
+
+```
+(await ctx.session.get(event.sessionID))?.parentID != null
+  && (await ctx.session.get(event.sessionID))?.fork == null
+```
+
+Contra-braço obrigatório no AC2 do ML-1B: fork de sessão primária com caminho congelado deve dar
+rc=0 (o guard não deve bloquear o fork).
+
+---
+
+### Q3 — Hook V1 (`server` export): predicado de subagente e comportamento de rejeição async
+
+**Resposta:** Sob OpenCode v2.x, o export `server` em `trackfw-guard.js` é **código morto**. O
+runtime v2.x carrega apenas `setup`. Não há ação necessária para o deployment atual. Residual
+nomeado para o caso hipotético de suporte a v1.x.
+
+**Evidência de código morto:**
+
+`packages/core/src/plugin/module.ts@v2.3.2:81-93` — o schema `Module` aceita apenas dois formatos
+de `default` export: `{id, effect}` (Effect-TS nativo) ou `{id, setup}` (V2 Promise bridge). O
+campo `server` não faz parte de nenhuma das variantes:
+
+```typescript
+const Module = Schema.Struct({
+  default: Schema.Union([
+    Schema.Struct({ id: Schema.String, effect: ... }),
+    Schema.Struct({ id: Schema.String, setup: ... }),  // ← server não listado
+  ])
+})
+```
+
+`packages/core/src/plugin/module.ts@v2.3.2:185` — após validação, o plugin passa por
+`PluginPromise.fromPromise(value)`, que consome apenas `id` e `setup`. O campo `server` é ignorado:
+
+```typescript
+return { plugin: "effect" in value ? value : PluginPromise.fromPromise(value), version: loaded.version }
+```
+
+**Lacuna V1 — para registro (não bloqueia o ML atual):**
+
+Se o plugin vier a precisar suportar um runtime OpenCode v1.x hipotético:
+- O hook `tool.execute.before` V1 recebe `{tool: string, sessionID: string, callID: string}` — sem
+  campo `fork` no evento.
+- `SessionV1.Info` (`packages/schema/src/v1/session.ts@v2.3.2:534-559`) tem
+  `parentID: optional(SessionID)` mas NÃO tem campo `fork`.
+- O fork é indistinguível de um subagente em V1: o predicado disponível é apenas `parentID != null`,
+  que produz falso positivo para forks.
+- O comportamento de rejeição async do loader V1 não foi lido [NM — loader V1 não extraído].
+
+**Residual declarado (V1):** caso o plugin deva suportar runtime v1.x, o predicado de subagente em
+V1 é `parentID != null` sem exclusão de fork. Forks de sessão primária serão tratados como subagentes
+e terão caminhos congelados negados. Gravidade LOW: (a) o `server` export é código morto sob v2.x,
+que é o único runtime suportado; (b) fork é uma operação de UI/CLI, não de dispatch de agente; o
+usuário que faz fork explicitamente não está em fluxo de subagente.
+
+---
+
+### Resumo das recomendações para o ML-1B
+
+| Ponto | Decisão |
+|---|---|
+| Converter hook V2 para async | Seguro — `Effect.tryPromise` garante comportamento idêntico ao throw síncrono |
+| Predicado V2 de subagente | `parentID != null && fork == null` |
+| Contra-braço fork | Obrigatório no AC2: fork com caminho congelado → rc=0 |
+| Export `server` (V1) | Código morto sob v2.x; nenhuma ação de implementação necessária |
+| Residual V1 fork FP | Declarado; gravidade LOW; contingente a suporte v1.x que não existe hoje |
