@@ -99,7 +99,7 @@ grep -q "## ML-0B" docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencod
 > O ML-1C, do arquiteto, roda depois deles, porque depende do binário com os dois MLs.
 
 ### ML-1A — Claude Code: `MultiEdit` e `NotebookEdit` nos matchers de escrita (apolo-tf)
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Decisão:** ADR-2026-11-24, Emenda 1, itens E1, E2 e E4.
 **Files affected:**
 - `internal/guard/writescope.go`: o mapa `writeScopeWriteTools` recebe `"MultiEdit"`. Atualizar o comentário da
@@ -156,7 +156,7 @@ grep -q "## ML-0B" docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencod
 - [ ] `make parity-rest` rc=0, porque o script mudou.
 
 ### ML-1B — OpenCode: write-scope pelo plugin (apolo-tf)
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Decisão:** ADR-2026-11-24, Emenda 1, itens E3 e E5.
 **Files affected:**
 - `internal/opencodeplugin/trackfw-guard.js`;
