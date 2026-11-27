@@ -280,7 +280,7 @@ go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
 > Dependencies: Wave 1 completa. ML-2A e ML-2B escrevem arquivos distintos e rodam em paralelo.
 
 ### ML-2A — Red team (hades-tf)
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Files affected:** `docs/seguranca/2026-11-27-red-team-write-scope-multiedit-opencode.md` (novo)
 **Acceptance criteria:**
 - [ ] tentativas de contorno medidas no binário da branch, com rc por tentativa:
@@ -293,7 +293,7 @@ go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
 - [ ] todo achado tem severidade e correção proposta, ou é residual declarado com o motivo
 
 ### ML-2B — Revisão de qualidade (hefesto-tf)
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Files affected:** `docs/qualidade/2026-11-27-revisao-write-scope-multiedit-opencode.md` (novo)
 **Acceptance criteria:**
 - [ ] cada teste novo do ML-1A e do ML-1B confrontado com a frase de reconciliação do relatório
