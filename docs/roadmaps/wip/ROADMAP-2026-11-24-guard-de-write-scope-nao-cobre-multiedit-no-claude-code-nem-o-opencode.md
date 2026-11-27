@@ -126,7 +126,7 @@ grep -q "## ML-0B" docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencod
   - `internal/validator/validator_guard_d18_legacy_test.go`;
   - `internal/validator/validator_guard_hook_concordance_external_test.go`;
   - `internal/validator/validator_test.go`;
-  - mais os testes novos.
+  - mais os testes novos, entre eles `internal/guard/credential_multiedit_test.go` (corretivo da auditoria).
 - `scripts/check-gates-falsify.sh`: o fixture `s47_write_claude_guard_hook` (linha 1391) passa ao novo matcher.
 
 **Proibido:**
