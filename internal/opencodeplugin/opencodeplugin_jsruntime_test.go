@@ -50,6 +50,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kgsaran/trackfw/internal/guard"
 	"github.com/kgsaran/trackfw/internal/opencodeplugin"
 )
 
@@ -57,11 +58,43 @@ import (
 // When TRACKFW_FAKE_GUARD=1 the test binary is running as the fake binary;
 // it handles the request and exits before m.Run() so no tests are executed.
 // Without the env var this is a normal test run.
+//
+// Guard routing (ML-1B):
+//   - "trackfw guard write-scope": runs the REAL guard.RunWriteScope in-process, so the
+//     frozen-path check executes correctly. Requires a trackfw.yaml in the project root
+//     used by the write-scope tests.
+//   - "trackfw guard credential" / "git-branch": existing fake behaviour (secret check).
+//   - TRACKFW_WSCOPE_CAPTURE: when set, the write-scope stdin payload is appended
+//     (one JSON line) to that file before RunWriteScope runs.
 func TestMain(m *testing.M) {
 	if os.Getenv("TRACKFW_FAKE_GUARD") != "1" {
 		os.Exit(m.Run())
 	}
-	// Acting as fake trackfw guard.
+	// Acting as fake trackfw binary: "trackfw guard <cmd> [args...]"
+	guardCmd := ""
+	if len(os.Args) >= 3 && os.Args[1] == "guard" {
+		guardCmd = os.Args[2]
+	}
+
+	if guardCmd == "write-scope" {
+		// write-scope: use the real guard so frozen-path logic applies.
+		// Capture stdin first (tee pattern: read all, then replay through a bytes.Reader).
+		input, _ := io.ReadAll(os.Stdin)
+		if cap := os.Getenv("TRACKFW_WSCOPE_CAPTURE"); cap != "" {
+			// Append mode: each call adds one JSON line so multi-target patch tests can
+			// count calls and inspect each payload independently.
+			f, err := os.OpenFile(cap, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+			if err == nil {
+				_, _ = f.Write(bytes.TrimRight(input, "\n"))
+				_, _ = f.WriteString("\n")
+				_ = f.Close()
+			}
+		}
+		code := guard.RunWriteScope(bytes.NewReader(input), 2*time.Second, os.Stderr)
+		os.Exit(code)
+	}
+
+	// credential / git-branch: existing fake behaviour.
 	input, _ := io.ReadAll(os.Stdin)
 	if cap := os.Getenv("TRACKFW_STDIN_CAPTURE"); cap != "" {
 		_ = os.WriteFile(cap, input, 0644)
@@ -157,7 +190,8 @@ func nodeEnv(fakeTrackfwDir, fakeSecret string) []string {
 		k := strings.SplitN(kv, "=", 2)[0]
 		switch k {
 		case "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME",
-			"TRACKFW_FAKE_GUARD", "TRACKFW_FAKE_SECRET", "TRACKFW_STDIN_CAPTURE":
+			"TRACKFW_FAKE_GUARD", "TRACKFW_FAKE_SECRET",
+			"TRACKFW_STDIN_CAPTURE", "TRACKFW_WSCOPE_CAPTURE":
 			continue
 		}
 		env = append(env, kv)
@@ -197,7 +231,8 @@ func nodeEnvNoTrackfw(fakeSecret string) []string {
 		k := strings.SplitN(kv, "=", 2)[0]
 		switch k {
 		case "PATH", "OPENCODE_CONFIG_DIR", "XDG_CONFIG_HOME",
-			"TRACKFW_FAKE_GUARD", "TRACKFW_FAKE_SECRET", "TRACKFW_STDIN_CAPTURE":
+			"TRACKFW_FAKE_GUARD", "TRACKFW_FAKE_SECRET",
+			"TRACKFW_STDIN_CAPTURE", "TRACKFW_WSCOPE_CAPTURE":
 			continue
 		}
 		env = append(env, kv)
@@ -266,6 +301,156 @@ plugin.setup(ctx).then(function() {
 `, pluginPath, projectDir, tool, inputJSON)
 }
 
+// makeV2DriverWithSession returns a V2-style node driver that injects a
+// ctx.session mock in addition to the standard ctx. sessionInfoJSON is a JS
+// expression that ctx.session.get resolves to (e.g. `{parentID:"p1"}` for a
+// subagent, `{id:"main"}` for a main session, `null` for a 404-equivalent).
+// If sessionThrows is true, ctx.session.get rejects with an error instead.
+// sessionID is set in the hook event (event.sessionID).
+// agentVal is set in the hook event (event.agent).
+func makeV2DriverWithSession(pluginPath, projectDir, tool, inputJSON, sessionID, agentVal, sessionInfoJSON string, sessionThrows bool) string {
+	var sessionGetBody string
+	if sessionThrows {
+		sessionGetBody = `return Promise.reject(new Error("test: session query error"))`
+	} else {
+		sessionGetBody = fmt.Sprintf("return Promise.resolve(%s)", sessionInfoJSON)
+	}
+	return fmt.Sprintf(`"use strict"
+const plugin = require(%q)
+const projectDir = %q
+let threw = false
+let throwMsg = ""
+const ctx = {
+  location: { project: { directory: projectDir } },
+  tool: {
+    hook: async function(event, cb) {
+      try {
+        await cb({ tool: %q, input: %s, sessionID: %q, agent: %q })
+      } catch(e) {
+        threw = true
+        throwMsg = e.message
+      }
+    }
+  },
+  session: {
+    get: function(input) {
+      %s
+    }
+  }
+}
+plugin.setup(ctx).then(function() {
+  if (threw) {
+    process.stderr.write("THREW: " + throwMsg + "\n")
+    process.exit(1)
+  }
+  process.exit(0)
+}).catch(function(e) {
+  process.stderr.write("SETUP_ERR: " + e.message + "\n")
+  process.exit(1)
+})
+`, pluginPath, projectDir, tool, inputJSON, sessionID, agentVal, sessionGetBody)
+}
+
+// makeWSProjectDir creates a temp dir with a minimal trackfw.yaml, suitable for
+// write-scope tests that use the real RunWriteScope guard.
+func makeWSPluginProjectDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	// Minimal trackfw.yaml required for RunWriteScope to find a project root.
+	if err := os.WriteFile(filepath.Join(dir, "trackfw.yaml"), []byte("# trackfw\n"), 0644); err != nil {
+		t.Fatalf("write trackfw.yaml: %v", err)
+	}
+	return dir
+}
+
+// makeN5WSPluginProjectDir creates a temp dir with a trackfw.yaml that declares
+// "notes.txt" as a custom frozen path for subagents via write_scope.frozen_paths_subagent.
+// Used by the N5 bite arm (arm53) to prove the last-component strip is checked.
+// Returns the symlink-resolved path so Go and Node paths agree (macOS /var → /private/var).
+func makeN5WSPluginProjectDir(t *testing.T) string {
+	t.Helper()
+	dir := t.TempDir()
+	yaml := "# trackfw\nwrite_scope:\n  frozen_paths_subagent:\n    - notes.txt\n"
+	if err := os.WriteFile(filepath.Join(dir, "trackfw.yaml"), []byte(yaml), 0644); err != nil {
+		t.Fatalf("makeN5WSPluginProjectDir: write trackfw.yaml: %v", err)
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatalf("makeN5WSPluginProjectDir: EvalSymlinks: %v", err)
+	}
+	return resolved
+}
+
+// nodeEnvWS builds the env for write-scope arms: fake trackfw (TRACKFW_FAKE_GUARD=1)
+// plus HOME/USERPROFILE/CODEX_HOME/XDG_CONFIG_HOME isolated to tmpDir so the real
+// RunWriteScope doesn't pick up any real config.
+func nodeEnvWS(fakeTrackfwDir, wsCapture, tmpDir string) []string {
+	env := nodeEnv(fakeTrackfwDir, "" /* no fake secret — write-scope uses real guard */)
+	// Isolate config dirs so RunWriteScope doesn't see real leases/yaml outside the test.
+	for i, kv := range env {
+		k := strings.SplitN(kv, "=", 2)[0]
+		switch k {
+		case "HOME":
+			env[i] = "HOME=" + tmpDir
+		case "USERPROFILE":
+			env[i] = "USERPROFILE=" + tmpDir
+		case "CODEX_HOME":
+			env[i] = "CODEX_HOME=" + tmpDir
+		}
+	}
+	env = append(env,
+		"CODEX_HOME="+tmpDir,
+		"XDG_CONFIG_HOME="+tmpDir,
+	)
+	if wsCapture != "" {
+		env = append(env, "TRACKFW_WSCOPE_CAPTURE="+wsCapture)
+	}
+	return env
+}
+
+// makeV1DriverWithSession returns a V1-style node driver that calls plugin.server()
+// with a mock client whose session.get returns the given session data.
+//
+//   - sessionDataJSON: JS expression for `{data: <value>, error: null}` (use `null` to simulate a 404-like error response)
+//   - sessionThrows: when true, client.session.get rejects with an error
+//   - noClient: when true, the client field is omitted entirely (tests the missing-client path)
+//   - sessionHasParentID: when true, `data` includes `parentID: "parent1"` (makes it a subagent in V1)
+//
+// The driver fires "tool.execute.before" with hookInput.tool=tool, hookInput.sessionID=sessionID,
+// hookOutput.args=inputArgs (parsed from inputJSON).
+func makeV1DriverWithSession(pluginPath, projectDir, tool, inputJSON, sessionID, sessionDataJSON string, sessionThrows, noClient bool) string {
+	var clientExpr string
+	if noClient {
+		clientExpr = "undefined"
+	} else if sessionThrows {
+		clientExpr = `{ session: { get: function() { return Promise.reject(new Error("test: V1 session error")) } } }`
+	} else {
+		clientExpr = fmt.Sprintf(
+			`{ session: { get: function() { return Promise.resolve(%s) } } }`,
+			sessionDataJSON,
+		)
+	}
+	return fmt.Sprintf(`"use strict"
+const plugin = require(%q)
+const projectDir = %q
+let threw = false
+let throwMsg = ""
+plugin.server({ directory: projectDir, worktree: projectDir, client: %s }).then(function(hooks) {
+  var hook = hooks["tool.execute.before"]
+  if (!hook) {
+    process.stderr.write("SETUP_ERR: no tool.execute.before hook\n")
+    process.exit(1)
+  }
+  return hook({ tool: %q, sessionID: %q }, { args: %s })
+}).then(function() {
+  process.exit(0)
+}).catch(function(e) {
+  process.stderr.write("THREW: " + e.message + "\n")
+  process.exit(1)
+})
+`, pluginPath, projectDir, clientExpr, tool, sessionID, inputJSON)
+}
+
 // TestOpenCodePlugin_JSRuntime exercises the embedded trackfw-guard.js asset
 // through a real Node.js runtime.
 //
@@ -293,6 +478,44 @@ plugin.setup(ctx).then(function() {
 //	arm31_dangling_symlink_write_throws — write to dangling symlink targeting protected dir → D4 via realpathOrParent fix → exit 1 (N7b-ML5I7)
 //	arm32_nfd_unicode_throws          — write via NFD path to NFC protected dir → D4 after NFC normalisation → exit 1; darwin only (N8-ML5I7)
 //	arm33_delete_opencode_patch_throws — patch deleting .opencode ancestor → D4 reverse-containment check → exit 1 (N9-ML5I7)
+//
+// Write-scope arms (ML-1B, REQ-2026-11-24):
+//
+//	arm34_wscope_subagent_frozen_throws — subagent write to .claude/settings.json → write-scope denies frozen path → exit 1
+//	arm35_wscope_subagent_free_passes   — subagent write to src/main.go → write-scope allows free path → exit 0
+//	arm36_wscope_main_session_passes    — main session (no parentID) write to .claude/settings.json → no agent_id → not checked → exit 0
+//	arm37_wscope_fork_passes            — fork session (parentID+fork set) write to .claude/settings.json → not subagent → exit 0
+//	arm38_wscope_session_throws_frozen  — session.get throws, write to .claude/settings.json → fail-closed → subagent → denied → exit 1
+//	arm39_wscope_session_throws_free    — session.get throws, write to src/main.go → fail-closed → subagent → free path → exit 0
+//	arm40_wscope_subagent_edit_frozen   — subagent edit to .claude/settings.json → "Edit" PascalCase → denied → exit 1
+//	arm41_wscope_patch_two_targets      — patch two targets: free then frozen → denied at second → exit 1
+//	arm42_wscope_patch_delete_frozen    — patch Delete File .claude/settings.json → denied → exit 1
+//	arm43_wscope_patch_n5_stripped      — patch +++ z/.claude/settings.json → N5 strips leading "z/" → denied → exit 1
+//	arm44_wscope_patch_free_passes      — patch two free targets → allowed → exit 0
+//	arm45_wscope_payload_capture        — write-scope payload has correct agent_id and tool_name fields
+//	arm46_wscope_v1_subagent_frozen     — V1 server: parentID set → subagent → frozen path denied
+//	arm47_wscope_v1_main_passes         — V1 server: no parentID → main session → frozen path allowed
+//	arm48_wscope_v1_session_throws      — V1 server: session.get throws → fail-closed → frozen denied
+//	arm49_wscope_v1_error_response      — V1 server: data=undefined,error={msg} → sub=true → frozen denied
+//	arm50_wscope_v1_no_client           — V1 server: client absent → fail-closed → frozen denied (bite proof for #1 fix)
+//	arm51_wscope_v1_fork_treated_as_sub — V1 server: parentID set (Rd-8: fork=parentID) → sub=true → denied
+//	arm52_wscope_unknown_session        — sentinel: session throws + empty sessionID → agent_id="opencode-unknown-session"
+//
+// Write-scope corrective arms (ML-1B corretivo, REQ-2026-11-24):
+//
+//	arm53_wscope_patch_n5_last_component — +++ z/notes.txt + frozen_paths_subagent=[notes.txt] → 2 captured lines (last-component strip denied)
+//	arm54_wscope_patch_n5_control        — +++ src/notes/readme.md → 3 captured calls all allowed (loop reaches last component without over-blocking)
+//	arm55_wscope_patch_move_to_frozen    — *** Move to: .claude/settings.json → denied (last captured is .claude/settings.json)
+//	arm56_wscope_patch_rename_from_frozen — rename from .claude/settings.json in diff --git → denied
+//	arm57_wscope_write_no_path_subagent  — subagent write without filePath/path → fail-closed → "write target path absent" → exit 1
+//	arm58_wscope_write_no_path_main_ok   — main session write without filePath/path → not denied by write-scope → exit 0
+//	arm59_wscope_v957_trackfwyaml        — V957: subagent Write to trackfw.yaml → D1 component → denied
+//	arm60_wscope_v958_yaml_component     — V958: subagent Write to trackfw.yaml/x → D1 component → denied
+//	arm61_wscope_v960_uppercase_yaml     — V960: subagent Write to TRACKFW.YAML → D1 EqualFold → denied
+//	arm62_wscope_v961_yaml_fixture_upper — V961: TRACKFW.YAML fixture → frozen path → denied (case-insensitive FS only)
+//	arm63_wscope_v963_dir_yaml           — V963: dir trackfw.yaml → ErrNotRegularFile → denied
+//	arm64_wscope_v965_symlink_yaml       — V965: symlink trackfw.yaml→real → frozen path → denied
+//	arm65_wscope_v966_no_project         — V966: Write trackfw.yaml, no project → D1 component → denied
 func TestOpenCodePlugin_JSRuntime(t *testing.T) {
 	nodeRuntime := findNodeRuntime()
 	if nodeRuntime == "" {
@@ -314,6 +537,14 @@ func TestOpenCodePlugin_JSRuntime(t *testing.T) {
 	}
 
 	env := nodeEnv(fakeDir, secret)
+
+	// wsProjectDir: project dir with trackfw.yaml for write-scope arms (ML-1B).
+	// write-scope guard needs trackfw.yaml to find the project root.
+	wsProjectDir := makeWSPluginProjectDir(t)
+	wsProjectDir, err = filepath.EvalSymlinks(wsProjectDir)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(wsProjectDir): %v", err)
+	}
 
 	t.Run("arm1_shell_secret_throws", func(t *testing.T) {
 		// Conclusion: shell tool with secret in command → fake trackfw exits 2 →
@@ -1052,6 +1283,951 @@ func TestOpenCodePlugin_JSRuntime(t *testing.T) {
 		// "not found" from ENOENT because forward isUnderDir(.opencode, .opencode/plugins/)=false).
 		if !strings.Contains(stderr, "D4 self-protection") {
 			t.Errorf("arm33: expected D4 self-protection in stderr (pre-fix gives ENOENT); got %q", stderr)
+		}
+	})
+
+	// ── Write-scope arms (ML-1B, REQ-2026-11-24) ──────────────────────────────
+	// These arms require the real RunWriteScope guard (routed in TestMain) and a
+	// project dir with trackfw.yaml (wsProjectDir). Each arm isolates HOME /
+	// USERPROFILE / CODEX_HOME / XDG_CONFIG_HOME via nodeEnvWS so the guard
+	// doesn't pick up real leases or config outside the test.
+
+	t.Run("arm34_wscope_subagent_frozen_throws", func(t *testing.T) {
+		// Conclusion: subagent session (parentID set, fork absent) writes to
+		// .claude/settings.json → plugin sets agent_id → write-scope guard finds
+		// .claude/settings.json in writeScopeSubagentFrozenRelPaths → denied → exit 1.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		frozenPath := filepath.Join(wsProjectDir, ".claude", "settings.json")
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, frozenPath),
+			"sess-arm34", "agent-arm34",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm34: expected write-scope deny for subagent write to frozen path; got rc=0 stderr=%q", stderr)
+		}
+		// Discriminator: throw is from write-scope, not from ENOENT or D4.
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm34: expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+		if strings.Contains(stderr, "not found") || strings.Contains(stderr, "D4 self-protection") {
+			t.Errorf("arm34: unexpected ENOENT or D4 message; got %q", stderr)
+		}
+	})
+
+	t.Run("arm35_wscope_subagent_free_passes", func(t *testing.T) {
+		// Conclusion: subagent session writes to src/main.go (not in frozen list) →
+		// write-scope allows → no throw → exit 0.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		freePath := filepath.Join(wsProjectDir, "src", "main.go")
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, freePath),
+			"sess-arm35", "agent-arm35",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc != 0 {
+			t.Fatalf("arm35: expected write-scope allow for subagent write to free path; got rc=%d stderr=%q", rc, stderr)
+		}
+	})
+
+	t.Run("arm36_wscope_main_session_passes", func(t *testing.T) {
+		// Conclusion: main session (parentID absent → isSubagent=false) writes to
+		// .claude/settings.json → no agent_id in write-scope payload →
+		// subagent frozen-path check skipped → allowed → exit 0.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		frozenPath := filepath.Join(wsProjectDir, ".claude", "settings.json")
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, frozenPath),
+			"sess-main-36", "",
+			`{id:"sess-main-36"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc != 0 {
+			t.Fatalf("arm36: expected write-scope allow for main session; got rc=%d stderr=%q", rc, stderr)
+		}
+	})
+
+	t.Run("arm37_wscope_fork_passes", func(t *testing.T) {
+		// Conclusion: fork session (parentID set AND fork set) → isSubagent=false
+		// (V2 fork predicate: s.parentID!=null && s.fork==null) → no agent_id →
+		// frozen path allowed → exit 0.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		frozenPath := filepath.Join(wsProjectDir, ".claude", "settings.json")
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, frozenPath),
+			"sess-fork-37", "",
+			`{parentID:"parent1",fork:{sessionID:"fork-id",boundary:"task"}}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc != 0 {
+			t.Fatalf("arm37: expected write-scope allow for fork session; got rc=%d stderr=%q", rc, stderr)
+		}
+	})
+
+	t.Run("arm38_wscope_session_throws_frozen", func(t *testing.T) {
+		// Conclusion: session.get throws → fail-closed path sets agent_id →
+		// write-scope treats caller as subagent → .claude/settings.json frozen → denied → exit 1.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		frozenPath := filepath.Join(wsProjectDir, ".claude", "settings.json")
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, frozenPath),
+			"sess-arm38", "agent-arm38",
+			`null`, true /* sessionThrows */)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm38: expected write-scope deny (fail-closed) for frozen path; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm38: expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+	})
+
+	t.Run("arm39_wscope_session_throws_free", func(t *testing.T) {
+		// Conclusion: session.get throws → fail-closed → subagent → src/main.go not
+		// in frozen list → write-scope allows → exit 0.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		freePath := filepath.Join(wsProjectDir, "src", "main.go")
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, freePath),
+			"sess-arm39", "agent-arm39",
+			`null`, true /* sessionThrows */)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc != 0 {
+			t.Fatalf("arm39: expected write-scope allow for free path even when session throws; got rc=%d stderr=%q", rc, stderr)
+		}
+	})
+
+	t.Run("arm40_wscope_subagent_edit_frozen", func(t *testing.T) {
+		// Conclusion: subagent uses edit tool → PascalCase mapping → tool_name:"Edit" →
+		// write-scope guard finds Edit in writeScopeWriteTools → .claude/settings.json frozen → denied.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		frozenPath := filepath.Join(wsProjectDir, ".claude", "settings.json")
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "edit",
+			fmt.Sprintf(`{ path: %q }`, frozenPath),
+			"sess-arm40", "agent-arm40",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm40: expected write-scope deny for subagent edit to frozen path; got rc=0 stderr=%q", stderr)
+		}
+		// Discriminator: write-scope deny (not D4 or ENOENT), confirming Edit PascalCase is accepted.
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm40: expected 'write-scope: denied' in stderr (confirms Edit PascalCase accepted); got %q", stderr)
+		}
+	})
+
+	t.Run("arm41_wscope_patch_two_targets", func(t *testing.T) {
+		// Conclusion: patch with two *** Update File targets — first free, second frozen —
+		// checkWriteScopeForPatch processes both; first (src/free.go) passes, second
+		// (.claude/settings.json) hits write-scope deny → thrown error → exit 1.
+		// With the N5 fix: src/free.go also generates stripped form free.go, so the
+		// loop emits 3 total calls before hitting the deny: src/free.go (allowed),
+		// free.go (N5 stripped, allowed), .claude/settings.json (frozen, denied).
+		tmpHome := t.TempDir()
+		capFile := filepath.Join(t.TempDir(), "wscope41.jsonl")
+		wsEnv := nodeEnvWS(fakeDir, capFile, tmpHome)
+		patchText := "*** Begin Patch\n*** Update File: src/free.go\n*** Update File: .claude/settings.json\n*** End Patch"
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "patch",
+			fmt.Sprintf(`{ patchText: %q }`, patchText),
+			"sess-arm41", "agent-arm41",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm41: expected write-scope deny for second target .claude/settings.json; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm41: expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+		// Verify 3 captured calls: src/free.go (allowed), free.go (N5 strip, allowed),
+		// .claude/settings.json (frozen, denied — loop exits here before settings.json stripped).
+		raw41, err := os.ReadFile(capFile)
+		if err != nil {
+			t.Fatalf("arm41: reading capture file: %v", err)
+		}
+		lines41 := strings.Split(strings.TrimRight(string(raw41), "\n"), "\n")
+		if len(lines41) != 3 {
+			t.Fatalf("arm41: expected 3 captured write-scope calls (src/free.go, free.go, .claude/settings.json), got %d: %s", len(lines41), raw41)
+		}
+	})
+
+	t.Run("arm42_wscope_patch_delete_frozen", func(t *testing.T) {
+		// Conclusion: patch with *** Delete File: .claude/settings.json → extractPatchTargets
+		// yields the frozen path → checkWriteScopeForPatch denies → exit 1.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		patchText := "*** Begin Patch\n*** Delete File: .claude/settings.json\n*** End Patch"
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "patch",
+			fmt.Sprintf(`{ patchText: %q }`, patchText),
+			"sess-arm42", "agent-arm42",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm42: expected write-scope deny for patch deleting .claude/settings.json; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm42: expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+	})
+
+	t.Run("arm43_wscope_patch_n5_stripped", func(t *testing.T) {
+		// Conclusion: unified diff header "+++ z/.claude/settings.json" → extractPatchTargets
+		// yields wsProjectDir/z/.claude/settings.json; N5 strips leading "z/" component →
+		// wsProjectDir/.claude/settings.json is frozen → denied → exit 1.
+		// Verifies the N5 bypass-prevention logic (ADR-2026-11-24 §Z).
+		//
+		// N5 bite proof: TRACKFW_WSCOPE_CAPTURE must yield exactly 2 lines:
+		//   line 0 — raw form (z/.claude/settings.json) passes (not frozen by itself)
+		//   line 1 — N5 stripped form (.claude/settings.json) triggers the deny
+		// If N5 were removed, only 1 line would appear and the arm would go green for the wrong reason.
+		tmpHome := t.TempDir()
+		capFile43 := filepath.Join(t.TempDir(), "wscope43.jsonl")
+		wsEnv := nodeEnvWS(fakeDir, capFile43, tmpHome)
+		// "+++ z/.claude/settings.json" is the form produced by git apply -p1 bypass.
+		patchText := "+++ z/.claude/settings.json"
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "patch",
+			fmt.Sprintf(`{ patchText: %q }`, patchText),
+			"sess-arm43", "agent-arm43",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm43: N5 bypass — expected deny for +++ z/.claude/settings.json; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm43: expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+		// N5 proof: the raw form passed and the stripped form was denied → 2 captured lines.
+		raw43, err43 := os.ReadFile(capFile43)
+		if err43 != nil {
+			t.Fatalf("arm43: reading capture file: %v", err43)
+		}
+		lines43 := strings.Split(strings.TrimRight(string(raw43), "\n"), "\n")
+		if len(lines43) != 2 {
+			t.Fatalf("arm43: N5 not proved — expected 2 captured calls (raw pass, stripped deny), got %d: %s", len(lines43), raw43)
+		}
+		// line 1 must name the stripped path (.claude/settings.json), not the raw one.
+		if !strings.Contains(lines43[1], ".claude"+string(filepath.Separator)+"settings.json") &&
+			!strings.Contains(lines43[1], ".claude/settings.json") {
+			t.Errorf("arm43: line 1 should reference .claude/settings.json (stripped), got %q", lines43[1])
+		}
+	})
+
+	t.Run("arm44_wscope_patch_free_passes", func(t *testing.T) {
+		// Conclusion: patch with two free targets (src/main.go, internal/util.go) →
+		// no frozen path → write-scope allows both → exit 0.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		patchText := "*** Begin Patch\n*** Update File: src/main.go\n*** Update File: internal/util.go\n*** End Patch"
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "patch",
+			fmt.Sprintf(`{ patchText: %q }`, patchText),
+			"sess-arm44", "agent-arm44",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc != 0 {
+			t.Fatalf("arm44: expected write-scope allow for patch with free targets; got rc=%d stderr=%q", rc, stderr)
+		}
+	})
+
+	t.Run("arm45_wscope_payload_capture", func(t *testing.T) {
+		// Conclusion: write-scope payload sent by plugin contains correct agent_id
+		// (event.sessionID) and tool_name ("Write", PascalCase) for a subagent write.
+		// Uses TRACKFW_WSCOPE_CAPTURE to capture the JSON payload before RunWriteScope runs.
+		tmpHome := t.TempDir()
+		capFile := filepath.Join(t.TempDir(), "wscope.jsonl")
+		wsEnv := nodeEnvWS(fakeDir, capFile, tmpHome)
+		freePath := filepath.Join(wsProjectDir, "src", "capture.go")
+		const sessionID45 = "sess-arm45-capture"
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, freePath),
+			sessionID45, "agent-cap45",
+			`{parentID:"parent1"}`, false)
+		_, _, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc != 0 {
+			t.Fatalf("arm45: expected write-scope allow for free path; rc=%d", rc)
+		}
+		// Read and parse the captured payload.
+		raw, err := os.ReadFile(capFile)
+		if err != nil {
+			t.Fatalf("arm45: reading capture file: %v", err)
+		}
+		lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+		if len(lines) != 1 {
+			t.Fatalf("arm45: expected 1 captured line, got %d: %q", len(lines), raw)
+		}
+		var payload map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(lines[0]), &payload); err != nil {
+			t.Fatalf("arm45: JSON parse error: %v — raw=%q", err, lines[0])
+		}
+		// agent_id must equal event.sessionID
+		var gotAgentID string
+		if err := json.Unmarshal(payload["agent_id"], &gotAgentID); err != nil || gotAgentID != sessionID45 {
+			t.Errorf("arm45: agent_id: want %q, got raw=%s err=%v", sessionID45, payload["agent_id"], err)
+		}
+		// tool_name must be "Write" (PascalCase — not "write")
+		var gotToolName string
+		if err := json.Unmarshal(payload["tool_name"], &gotToolName); err != nil || gotToolName != "Write" {
+			t.Errorf("arm45: tool_name: want %q, got raw=%s err=%v", "Write", payload["tool_name"], err)
+		}
+		// agent_type must equal event.agent ("agent-cap45")
+		var gotAgentType string
+		if err := json.Unmarshal(payload["agent_type"], &gotAgentType); err != nil || gotAgentType != "agent-cap45" {
+			t.Errorf("arm45: agent_type: want %q, got raw=%s err=%v", "agent-cap45", payload["agent_type"], err)
+		}
+		// hook_source must be "opencode" (D3)
+		var gotHookSource string
+		if err := json.Unmarshal(payload["hook_source"], &gotHookSource); err != nil || gotHookSource != "opencode" {
+			t.Errorf("arm45: hook_source: want %q, got raw=%s err=%v", "opencode", payload["hook_source"], err)
+		}
+	})
+
+	// ── V1 server() arms (ML-1B, REQ-2026-11-24) ──────────────────────────────
+	// V1 uses plugin.server({directory, worktree, client}) and returns a hook map.
+	// These arms use makeV1DriverWithSession and the same wsProjectDir + nodeEnvWS.
+
+	t.Run("arm46_wscope_v1_subagent_frozen", func(t *testing.T) {
+		// Conclusion: V1 server with client returning parentID set → isSubagent=true →
+		// agent_id populated → .claude/settings.json frozen → denied → exit 1.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		frozenPath := filepath.Join(wsProjectDir, ".claude", "settings.json")
+		driver := makeV1DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, frozenPath),
+			"sess-v1-46",
+			`{data:{parentID:"parent1"},error:null}`,
+			false, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm46: expected V1 write-scope deny for subagent; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm46: expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+	})
+
+	t.Run("arm47_wscope_v1_main_passes", func(t *testing.T) {
+		// Conclusion: V1 server with client returning no parentID → isSubagent=false →
+		// no agent_id → frozen path not checked for subagent-specific entries → allowed → exit 0.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		frozenPath := filepath.Join(wsProjectDir, ".claude", "settings.json")
+		driver := makeV1DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, frozenPath),
+			"sess-v1-47",
+			`{data:{id:"sess-v1-47"},error:null}`,
+			false, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc != 0 {
+			t.Fatalf("arm47: expected V1 write-scope allow for main session; got rc=%d stderr=%q", rc, stderr)
+		}
+	})
+
+	t.Run("arm48_wscope_v1_session_throws", func(t *testing.T) {
+		// Conclusion: V1 session.get throws → catch block → fail-closed → agent_id set →
+		// frozen path denied → exit 1.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		frozenPath := filepath.Join(wsProjectDir, ".claude", "settings.json")
+		driver := makeV1DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, frozenPath),
+			"sess-v1-48", "",
+			true /* sessionThrows */, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm48: expected V1 write-scope deny (fail-closed on throw); got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm48: expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+	})
+
+	t.Run("arm49_wscope_v1_error_response", func(t *testing.T) {
+		// Conclusion: V1 session.get resolves {data:undefined,error:{msg:"not found"}} →
+		// sess is null → isSubagent=true → agent_id set → frozen path denied → exit 1.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		frozenPath := filepath.Join(wsProjectDir, ".claude", "settings.json")
+		driver := makeV1DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, frozenPath),
+			"sess-v1-49",
+			`{data:undefined,error:{message:"not found"}}`,
+			false, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm49: expected V1 write-scope deny for error response; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm49: expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+	})
+
+	t.Run("arm50_wscope_v1_no_client", func(t *testing.T) {
+		// Conclusion: V1 loader does not inject client (undefined) → fail-closed path
+		// (!client || !client.session) triggers → agent_id set → frozen path denied → exit 1.
+		// Bite proof for blocker #1 fix: before the fix, missing client → agentID=null →
+		// frozen path allowed (rc=0 bypass).
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		frozenPath := filepath.Join(wsProjectDir, ".claude", "settings.json")
+		driver := makeV1DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, frozenPath),
+			"sess-v1-50", "",
+			false, true /* noClient */)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm50: expected V1 write-scope deny when client absent (fail-closed); got rc=0 (pre-fix bypass)")
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm50: expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+	})
+
+	t.Run("arm51_wscope_v1_fork_treated_as_sub", func(t *testing.T) {
+		// Conclusion: V1 Session has no fork field (Rd-8: fork === parentID in V1) →
+		// session with parentID set is treated as subagent (not distinguished from fork) →
+		// frozen path denied → exit 1.
+		// Documents the Rd-8 decision: V1 cannot distinguish fork from subagent.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		frozenPath := filepath.Join(wsProjectDir, ".claude", "settings.json")
+		driver := makeV1DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, frozenPath),
+			"sess-v1-fork-51",
+			`{data:{parentID:"parent-fork"},error:null}`,
+			false, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm51: expected V1 write-scope deny for fork (Rd-8: no fork distinction); got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm51: expected 'write-scope: denied' in stderr (Rd-8 documented); got %q", stderr)
+		}
+	})
+
+	t.Run("arm52_wscope_unknown_session", func(t *testing.T) {
+		// Conclusion: session.get throws AND event.sessionID is empty → sentinel
+		// "opencode-unknown-session" is used as agent_id so the payload never carries
+		// an empty string. write-scope guard still denies the frozen path.
+		tmpHome := t.TempDir()
+		capFile52 := filepath.Join(t.TempDir(), "wscope52.jsonl")
+		wsEnv := nodeEnvWS(fakeDir, capFile52, tmpHome)
+		frozenPath := filepath.Join(wsProjectDir, ".claude", "settings.json")
+		// sessionID="" → event.sessionID is empty → sentinel fires
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, frozenPath),
+			"" /* empty sessionID */, "agent-arm52",
+			`null`, true /* sessionThrows */)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm52: expected write-scope deny for frozen path with unknown session; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm52: expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+		// Verify the sentinel was used: agent_id must be "opencode-unknown-session".
+		raw52, err52 := os.ReadFile(capFile52)
+		if err52 != nil {
+			t.Fatalf("arm52: reading capture file: %v", err52)
+		}
+		lines52 := strings.Split(strings.TrimRight(string(raw52), "\n"), "\n")
+		if len(lines52) < 1 || lines52[0] == "" {
+			t.Fatalf("arm52: expected at least 1 captured line; got %q", raw52)
+		}
+		var payload52 map[string]json.RawMessage
+		if err52 := json.Unmarshal([]byte(lines52[0]), &payload52); err52 != nil {
+			t.Fatalf("arm52: JSON parse error: %v — raw=%q", err52, lines52[0])
+		}
+		var gotAgentID52 string
+		if err52 := json.Unmarshal(payload52["agent_id"], &gotAgentID52); err52 != nil || gotAgentID52 != "opencode-unknown-session" {
+			t.Errorf("arm52: agent_id sentinel: want %q, got raw=%s err=%v", "opencode-unknown-session", payload52["agent_id"], err52)
+		}
+	})
+
+	// ── ML-1B corrective arms ──────────────────────────────────────────────────
+
+	t.Run("arm53_wscope_patch_n5_last_component", func(t *testing.T) {
+		// Conclusion: N5 loop reaching parts.length (k-1 strips) prevents the
+		// last-component bypass: "+++ z/notes.txt" extracts raw <proj>/z/notes.txt
+		// (not frozen) then strips to <proj>/notes.txt (frozen via
+		// frozen_paths_subagent). Exactly 2 captured calls; the second names notes.txt
+		// without the z/ prefix, confirming the strip was what triggered the deny.
+		// N5 bite proof: with the old loop (n < parts.length-1) only 1 line is
+		// captured (raw form allowed, stripped form never generated → rc=0).
+		n5ProjDir := makeN5WSPluginProjectDir(t)
+		tmpHome := t.TempDir()
+		capFile53 := filepath.Join(t.TempDir(), "wscope53.jsonl")
+		wsEnv := nodeEnvWS(fakeDir, capFile53, tmpHome)
+		patchText := "+++ z/notes.txt"
+		driver := makeV2DriverWithSession(
+			pluginPath, n5ProjDir, "patch",
+			fmt.Sprintf(`{ patchText: %q }`, patchText),
+			"sess-arm53", "agent-arm53",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm53: N5 last-component bypass — expected deny for +++ z/notes.txt with frozen notes.txt; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm53: expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+		if !strings.Contains(stderr, "is a frozen path (notes.txt)") {
+			t.Errorf("arm53: expected 'is a frozen path (notes.txt)' in stderr; got %q", stderr)
+		}
+		// N5 proof: exactly 2 captured calls — raw form allowed, stripped form denied.
+		raw53, err53 := os.ReadFile(capFile53)
+		if err53 != nil {
+			t.Fatalf("arm53: reading capture file: %v", err53)
+		}
+		lines53 := strings.Split(strings.TrimRight(string(raw53), "\n"), "\n")
+		if len(lines53) != 2 {
+			t.Fatalf("arm53: expected 2 captured calls (raw pass + stripped deny), got %d: %s", len(lines53), raw53)
+		}
+		// line 1 must reference notes.txt WITHOUT z/ prefix (the stripped form).
+		var p53line1 map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(lines53[1]), &p53line1); err != nil {
+			t.Fatalf("arm53: parse line 1: %v — raw=%q", err, lines53[1])
+		}
+		var ti53 map[string]json.RawMessage
+		if err := json.Unmarshal(p53line1["tool_input"], &ti53); err != nil {
+			t.Fatalf("arm53: parse tool_input line 1: %v", err)
+		}
+		var fp53 string
+		if err := json.Unmarshal(ti53["file_path"], &fp53); err != nil {
+			t.Fatalf("arm53: parse file_path line 1: %v", err)
+		}
+		if !strings.HasSuffix(fp53, string(filepath.Separator)+"notes.txt") &&
+			!strings.HasSuffix(fp53, "/notes.txt") {
+			t.Errorf("arm53: line 1 file_path should end in notes.txt (stripped form); got %q", fp53)
+		}
+		if strings.Contains(fp53, "z"+string(filepath.Separator)+"notes.txt") ||
+			strings.Contains(fp53, "z/notes.txt") {
+			t.Errorf("arm53: line 1 file_path must NOT contain z/notes.txt (raw form); got %q", fp53)
+		}
+	})
+
+	t.Run("arm54_wscope_patch_n5_control", func(t *testing.T) {
+		// Conclusion: "+++ src/notes/readme.md" with standard project dir → N5 new loop
+		// (n < parts.length) generates 3 paths: raw src/notes/readme.md, stripped
+		// notes/readme.md, stripped readme.md. None are frozen → all 3 write-scope
+		// calls allowed → exit 0. Proves the loop reaches the last component without
+		// over-blocking innocuous paths.
+		tmpHome := t.TempDir()
+		capFile54 := filepath.Join(t.TempDir(), "wscope54.jsonl")
+		wsEnv := nodeEnvWS(fakeDir, capFile54, tmpHome)
+		patchText := "+++ src/notes/readme.md"
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "patch",
+			fmt.Sprintf(`{ patchText: %q }`, patchText),
+			"sess-arm54", "agent-arm54",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc != 0 {
+			t.Fatalf("arm54: N5 control — expected allow for src/notes/readme.md; got rc=%d stderr=%q", rc, stderr)
+		}
+		// 3 captured calls: src/notes/readme.md, notes/readme.md, readme.md — all free.
+		raw54, err54 := os.ReadFile(capFile54)
+		if err54 != nil {
+			t.Fatalf("arm54: reading capture file: %v", err54)
+		}
+		lines54 := strings.Split(strings.TrimRight(string(raw54), "\n"), "\n")
+		if len(lines54) != 3 {
+			t.Fatalf("arm54: expected 3 captured calls (raw + 2 N5 strips), got %d: %s", len(lines54), raw54)
+		}
+	})
+
+	t.Run("arm55_wscope_patch_move_to_frozen", func(t *testing.T) {
+		// Conclusion: patch "*** Update File: src/free.go" + "*** Move to:
+		// .claude/settings.json" → extractPatchTargets yields both paths; N5 loop
+		// also generates free.go (strip of src/free.go) and settings.json (strip of
+		// .claude/settings.json). Order: src/free.go (allowed), free.go (allowed),
+		// .claude/settings.json (denied). Frozen path is .claude/settings.json from
+		// the *** Move to: header → denied → exit 1.
+		tmpHome := t.TempDir()
+		capFile55 := filepath.Join(t.TempDir(), "wscope55.jsonl")
+		wsEnv := nodeEnvWS(fakeDir, capFile55, tmpHome)
+		patchText := "*** Begin Patch\n*** Update File: src/free.go\n*** Move to: .claude/settings.json\n*** End Patch"
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "patch",
+			fmt.Sprintf(`{ patchText: %q }`, patchText),
+			"sess-arm55", "agent-arm55",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm55: expected deny for *** Move to: .claude/settings.json; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm55: expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+		// 3 captured calls: src/free.go (allowed), free.go (allowed), .claude/settings.json (denied).
+		raw55, err55 := os.ReadFile(capFile55)
+		if err55 != nil {
+			t.Fatalf("arm55: reading capture file: %v", err55)
+		}
+		lines55 := strings.Split(strings.TrimRight(string(raw55), "\n"), "\n")
+		if len(lines55) != 3 {
+			t.Fatalf("arm55: expected 3 captured calls, got %d: %s", len(lines55), raw55)
+		}
+		// Last captured line must have file_path == "<proj>/.claude/settings.json".
+		lastLine55 := lines55[len(lines55)-1]
+		var payload55 struct {
+			ToolInput struct {
+				FilePath string `json:"file_path"`
+			} `json:"tool_input"`
+		}
+		if err := json.Unmarshal([]byte(lastLine55), &payload55); err != nil {
+			t.Fatalf("arm55: unmarshal last captured line: %v\nline=%q", err, lastLine55)
+		}
+		want55 := filepath.Join(".claude", "settings.json")
+		if !strings.HasSuffix(payload55.ToolInput.FilePath, string(filepath.Separator)+want55) &&
+			payload55.ToolInput.FilePath != want55 {
+			t.Errorf("arm55: last captured file_path should end in .claude/settings.json; got %q", payload55.ToolInput.FilePath)
+		}
+	})
+
+	t.Run("arm56_wscope_patch_rename_from_frozen", func(t *testing.T) {
+		// Conclusion: git diff-format patch with "rename from .claude/settings.json" →
+		// extractPatchTargets yields .claude/settings.json as a target → frozen for
+		// subagent → denied → exit 1.
+		// diff --git tokens are innocuous (src/original.go, src/x.json) to isolate
+		// the rename from path as the deny trigger.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		patchText := "diff --git a/src/original.go b/src/x.json\nrename from .claude/settings.json\nrename to src/x.json"
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "patch",
+			fmt.Sprintf(`{ patchText: %q }`, patchText),
+			"sess-arm56", "agent-arm56",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm56: expected deny for rename from .claude/settings.json; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm56: expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+		if !strings.Contains(stderr, "settings.json") {
+			t.Errorf("arm56: deny message should reference settings.json; got %q", stderr)
+		}
+	})
+
+	t.Run("arm57_wscope_write_no_path_subagent", func(t *testing.T) {
+		// Conclusion: subagent write tool call without filePath or path fields →
+		// checkTools fail-closed: agentID!=null → throws "write target path absent"
+		// → exit 1. Prevents silent write bypass when path field is absent.
+		tmpHome := t.TempDir()
+		capFile57 := filepath.Join(t.TempDir(), "wscope57.jsonl")
+		wsEnv := nodeEnvWS(fakeDir, capFile57, tmpHome)
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			`{}`, // no filePath or path
+			"sess-arm57", "agent-arm57",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm57: expected fail-closed deny for write without path (subagent); got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write target path absent") {
+			t.Errorf("arm57: expected 'write target path absent' in stderr; got %q", stderr)
+		}
+		// No write-scope spawn should have happened (the throw is in JS, before runWriteScope).
+		if _, err57 := os.Stat(capFile57); err57 == nil {
+			capRaw57, _ := os.ReadFile(capFile57)
+			if len(strings.TrimSpace(string(capRaw57))) > 0 {
+				t.Errorf("arm57: expected no write-scope captures (JS throws before spawn); got %q", capRaw57)
+			}
+		}
+	})
+
+	t.Run("arm58_wscope_write_no_path_main_ok", func(t *testing.T) {
+		// Conclusion: main session write without filePath or path → agentID==null →
+		// the fail-closed branch is not taken → no throw → exit 0.
+		// Contra-braço for arm57: proves the fix is scoped to subagents only.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			`{}`, // no filePath or path
+			"sess-main-58", "",
+			`{id:"sess-main-58"}`, false) // main session: no parentID
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc != 0 {
+			t.Fatalf("arm58: expected main session write without path to pass; got rc=%d stderr=%q", rc, stderr)
+		}
+		if strings.Contains(stderr, "write target path absent") {
+			t.Errorf("arm58: main session should not get 'write target path absent'; got %q", stderr)
+		}
+	})
+
+	// ── V957–V966 vector arms via plugin (ML-1B corrective) ──────────────────
+	// Source: docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencode.md §3
+	//         and docs/seguranca/2026-11-24-wave0-write-scope-raiz-aninhada-threat-model.md:957-968
+	// V959, V967, V968 skipped: [C] / [NM].
+	// V962 covered by arm66 (nested-root fixture mirrors TestD2_MonotonicFrozen_OuterYAMLWithoutWriteScope_Deny).
+	// V964 (FIFO) excluded from plugin tests: requires syscall.Mkfifo + //go:build !windows file +
+	//   .github/windows-skips.json edit — the last two are outside internal/opencodeplugin/ scope.
+	//   Go-side coverage: internal/guard/writescope_nested_root_fifo_unix_test.go:TestD3_FIFONamedTrackfwYAML_DenyWithoutHanging.
+
+	t.Run("arm59_wscope_v957_trackfwyaml", func(t *testing.T) {
+		// Conclusion: V957 — subagent Write to trackfw.yaml → Step 5d D1 component
+		// check fires (EqualFold, OS-independent string op) → denied before root lookup.
+		// rc=2 without agent_id (frozen-list empty) vs rc=2 with agent_id (D1) — plugin
+		// always uses subagent V2 ({parentID:"parent1"}) → D1 fires.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		target := filepath.Join(wsProjectDir, "trackfw.yaml")
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, target),
+			"sess-arm59", "agent-arm59",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm59 (V957): expected D1 deny for write to trackfw.yaml; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "targets a trackfw.yaml component (D1)") {
+			t.Errorf("arm59 (V957): expected D1 message in stderr; got %q", stderr)
+		}
+	})
+
+	t.Run("arm60_wscope_v958_yaml_component", func(t *testing.T) {
+		// Conclusion: V958 — subagent Write to <proj>/trackfw.yaml/x → path contains
+		// trackfw.yaml as a component → D1 fires for subagent → denied.
+		// (Without agent_id: rc=2 from D1 also, but discriminated by step — plugin
+		// always uses subagent so the same rc=2 is observed.)
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		target := filepath.Join(wsProjectDir, "trackfw.yaml", "x")
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, target),
+			"sess-arm60", "agent-arm60",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm60 (V958): expected D1 deny for write to trackfw.yaml/x; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "targets a trackfw.yaml component (D1)") {
+			t.Errorf("arm60 (V958): expected D1 message in stderr; got %q", stderr)
+		}
+	})
+
+	t.Run("arm61_wscope_v960_uppercase_yaml", func(t *testing.T) {
+		// Conclusion: V960 — subagent Write to TRACKFW.YAML → D1 uses EqualFold
+		// (independent of filesystem case-sensitivity) → denied on all platforms.
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		target := filepath.Join(wsProjectDir, "TRACKFW.YAML")
+		driver := makeV2DriverWithSession(
+			pluginPath, wsProjectDir, "write",
+			fmt.Sprintf(`{ path: %q }`, target),
+			"sess-arm61", "agent-arm61",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm61 (V960): expected D1 EqualFold deny for TRACKFW.YAML; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "targets a trackfw.yaml component (D1)") {
+			t.Errorf("arm61 (V960): expected D1 message in stderr; got %q", stderr)
+		}
+	})
+
+	t.Run("arm62_wscope_v961_yaml_fixture_upper", func(t *testing.T) {
+		// Conclusion: V961 — fixture with TRACKFW.YAML (uppercase) in project dir;
+		// subagent writes settings.json → findProjectRootSafe finds TRACKFW.YAML
+		// on case-insensitive FS → frozen list built → .claude/settings.json frozen
+		// → denied. Skipped on case-sensitive filesystems (probe, not GOOS).
+		probeDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(probeDir, "PROBE.TXT"), []byte{}, 0644); err != nil {
+			t.Fatalf("arm62: write probe file: %v", err)
+		}
+		if _, err := os.Stat(filepath.Join(probeDir, "probe.txt")); os.IsNotExist(err) {
+			t.Skip("arm62 (V961): case-sensitive filesystem — TRACKFW.YAML fixture not visible as trackfw.yaml")
+		}
+
+		v961Dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(v961Dir, "TRACKFW.YAML"), []byte("# trackfw\n"), 0644); err != nil {
+			t.Fatalf("arm62: write TRACKFW.YAML: %v", err)
+		}
+		v961Resolved, err := filepath.EvalSymlinks(v961Dir)
+		if err != nil {
+			t.Fatalf("arm62: EvalSymlinks: %v", err)
+		}
+
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		target := filepath.Join(v961Resolved, ".claude", "settings.json")
+		driver := makeV2DriverWithSession(
+			pluginPath, v961Resolved, "write",
+			fmt.Sprintf(`{ path: %q }`, target),
+			"sess-arm62", "agent-arm62",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm62 (V961): expected frozen path deny with TRACKFW.YAML fixture; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm62 (V961): expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+	})
+
+	t.Run("arm63_wscope_v963_dir_yaml", func(t *testing.T) {
+		// Conclusion: V963 — trackfw.yaml is a directory; subagent writes settings.json
+		// → findProjectRootSafe encounters non-regular trackfw.yaml → ErrNotRegularFile
+		// → denied (Step 7, D3: ErrNotRegularFile is a deny not a skip).
+		v963Dir := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(v963Dir, "trackfw.yaml"), 0755); err != nil {
+			t.Fatalf("arm63: MkdirAll trackfw.yaml dir: %v", err)
+		}
+		v963Resolved, err := filepath.EvalSymlinks(v963Dir)
+		if err != nil {
+			t.Fatalf("arm63: EvalSymlinks: %v", err)
+		}
+
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		target := filepath.Join(v963Resolved, ".claude", "settings.json")
+		driver := makeV2DriverWithSession(
+			pluginPath, v963Resolved, "write",
+			fmt.Sprintf(`{ path: %q }`, target),
+			"sess-arm63", "agent-arm63",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm63 (V963): expected ErrNotRegularFile deny for dir trackfw.yaml; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "not a regular file") {
+			t.Errorf("arm63 (V963): expected 'not a regular file' in stderr; got %q", stderr)
+		}
+	})
+
+	t.Run("arm64_wscope_v965_symlink_yaml", func(t *testing.T) {
+		// Conclusion: V965 — trackfw.yaml is a symlink to a real yaml file; subagent
+		// writes settings.json → findProjectRootSafe follows symlink → reads real yaml
+		// → frozen list built → .claude/settings.json frozen → denied (fix(e) does not
+		// break valid symlinks).
+		realDir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(realDir, "trackfw.yaml.real"), []byte("# trackfw\n"), 0644); err != nil {
+			t.Fatalf("arm64: write real yaml: %v", err)
+		}
+		v965Dir := t.TempDir()
+		if !symlinkOrSkip(t,
+			filepath.Join(realDir, "trackfw.yaml.real"),
+			filepath.Join(v965Dir, "trackfw.yaml")) {
+			return
+		}
+		v965Resolved, err := filepath.EvalSymlinks(v965Dir)
+		if err != nil {
+			t.Fatalf("arm64: EvalSymlinks: %v", err)
+		}
+
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		target := filepath.Join(v965Resolved, ".claude", "settings.json")
+		driver := makeV2DriverWithSession(
+			pluginPath, v965Resolved, "write",
+			fmt.Sprintf(`{ path: %q }`, target),
+			"sess-arm64", "agent-arm64",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm64 (V965): expected frozen deny via symlink trackfw.yaml; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "write-scope: denied") {
+			t.Errorf("arm64 (V965): expected 'write-scope: denied' in stderr; got %q", stderr)
+		}
+		if !strings.Contains(stderr, "is a frozen path") {
+			t.Errorf("arm64 (V965): expected 'is a frozen path' in stderr; got %q", stderr)
+		}
+	})
+
+	t.Run("arm65_wscope_v966_no_project", func(t *testing.T) {
+		// Conclusion: V966 — no project dir (no trackfw.yaml in any ancestor); subagent
+		// Write to <dir>/trackfw.yaml → D1 component check fires BEFORE findProjectRootSafe
+		// (Step 5d, before Step 7) → denied. Without agent_id: rc=0 (not-found → allow).
+		v966Dir := t.TempDir()
+		v966Resolved, err := filepath.EvalSymlinks(v966Dir)
+		if err != nil {
+			t.Fatalf("arm65: EvalSymlinks: %v", err)
+		}
+
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		target := filepath.Join(v966Resolved, "trackfw.yaml")
+		driver := makeV2DriverWithSession(
+			pluginPath, v966Resolved, "write",
+			fmt.Sprintf(`{ path: %q }`, target),
+			"sess-arm65", "agent-arm65",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm65 (V966): expected D1 deny for trackfw.yaml in dir without project; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "targets a trackfw.yaml component (D1)") {
+			t.Errorf("arm65 (V966): expected D1 message in stderr; got %q", stderr)
+		}
+	})
+
+	t.Run("arm66_wscope_v962_nested_root", func(t *testing.T) {
+		// Conclusion: V962 — nested-root fixture: outer project (empty trackfw.yaml, no
+		// write_scope) + inner project at outer/.claude/ (also empty trackfw.yaml).
+		// Subagent writes outer/.claude/settings.json → findProjectRootSafe finds inner root
+		// (outer/.claude) → buildFrozenList walks up → outer root has .claude/settings.json
+		// in hardcoded subagent frozen list (D2: monotonic union) → denied.
+		// Mirrors TestD2_MonotonicFrozen_OuterYAMLWithoutWriteScope_Deny in
+		// internal/guard/writescope_nested_root_test.go.
+		v962Outer := t.TempDir()
+		if err := os.WriteFile(filepath.Join(v962Outer, "trackfw.yaml"), []byte(""), 0600); err != nil {
+			t.Fatalf("arm66: write outer trackfw.yaml: %v", err)
+		}
+		v962Inner := filepath.Join(v962Outer, ".claude")
+		if err := os.MkdirAll(v962Inner, 0700); err != nil {
+			t.Fatalf("arm66: MkdirAll inner dir: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(v962Inner, "trackfw.yaml"), []byte(""), 0600); err != nil {
+			t.Fatalf("arm66: write inner trackfw.yaml: %v", err)
+		}
+		v962Resolved, err := filepath.EvalSymlinks(v962Outer)
+		if err != nil {
+			t.Fatalf("arm66: EvalSymlinks: %v", err)
+		}
+		v962InnerResolved := filepath.Join(v962Resolved, ".claude")
+
+		tmpHome := t.TempDir()
+		wsEnv := nodeEnvWS(fakeDir, "", tmpHome)
+		target := filepath.Join(v962InnerResolved, "settings.json")
+		driver := makeV2DriverWithSession(
+			pluginPath, v962Resolved, "write",
+			fmt.Sprintf(`{ path: %q }`, target),
+			"sess-arm66", "agent-arm66",
+			`{parentID:"parent1"}`, false)
+		_, stderr, rc := runNodeDriver(t, nodeRuntime, driver, wsEnv)
+		if rc == 0 {
+			t.Fatalf("arm66 (V962): expected D2 monotonic-union deny; got rc=0 stderr=%q", stderr)
+		}
+		if !strings.Contains(stderr, "is a frozen path") {
+			t.Errorf("arm66 (V962): expected 'is a frozen path' in stderr; got %q", stderr)
 		}
 	})
 }

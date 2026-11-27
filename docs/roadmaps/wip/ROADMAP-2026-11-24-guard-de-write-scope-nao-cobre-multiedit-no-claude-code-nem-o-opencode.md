@@ -156,7 +156,7 @@ grep -q "## ML-0B" docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencod
 - [x] `make parity-rest` rc=0, porque o script mudou.
 
 ### ML-1B — OpenCode: write-scope pelo plugin (apolo-tf)
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Decisão:** ADR-2026-11-24, Emenda 1, itens E3 e E5.
 **Files affected:**
 - `internal/opencodeplugin/trackfw-guard.js`;
@@ -196,21 +196,35 @@ grep -q "## ML-0B" docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencod
 - sessão de modelo do OpenCode.
 
 **Acceptance criteria:**
-- [ ] Runtime JS (`opencodeplugin_jsruntime_test.go`), por ferramenta, com braço e contra-braço:
+- [x] Runtime JS (`opencodeplugin_jsruntime_test.go`), por ferramenta, com braço e contra-braço:
   - subagente (`parentID`, sem `fork`) em `.claude/settings.json`: `write` e `edit` são negados;
   - sessão principal (sem `parentID`): permitido;
   - fork de sessão principal (`parentID` com `fork`, só V2): permitido;
   - subagente em caminho livre: permitido;
   - consulta de sessão que lança exceção: nega em caminho congelado e permite em caminho livre.
-- [ ] Patch de subagente:
+- [x] Patch de subagente:
   - com dois alvos e o congelado na 2ª posição: negado;
   - `Delete File`, `Move to` ou `rename from` em caminho congelado: negado;
   - `+++ z/.claude/settings.json`: negado;
   - patch só com caminhos livres: permitido.
-- [ ] Os vetores V957–V966 do AC1 da REQ-2026-11-23 que se aplicam são exercitados pelo plugin em contexto de
+- [x] Os vetores V957–V966 do AC1 da REQ-2026-11-23 que se aplicam são exercitados pelo plugin em contexto de
       subagente, com o mesmo rc medido no ML-0A §3 para o payload do Claude Code.
-- [ ] Os testes existentes do guard de credencial e do `selfProtect` continuam verdes, sem editar nenhuma asserção.
-- [ ] Todo teste novo declara no relatório, em uma frase, a conclusão que afirma.
+- [x] Os testes existentes do guard de credencial e do `selfProtect` continuam verdes, sem editar nenhuma asserção.
+- [x] Todo teste novo declara no relatório, em uma frase, a conclusão que afirma.
+**Auditoria:**
+- **Primeira entrega reprovada** por três defeitos, todos corrigidos e com teste no corretivo:
+  - o sufixo N5 parava antes do último componente;
+  - faltavam os casos de `Move to` e `rename from`, e também os vetores V957–V966;
+  - `write`/`edit` de subagente sem caminho falhava aberto.
+- **Mutação do laço N5:** voltar o laço à forma antiga reprova os arms 41, 53 e 54.
+- **Vetores pelo plugin:** V957, V958, V960, V961, V962, V963, V965 e V966 deram rc=2, como no payload do Claude Code.
+  Ficaram fora, com o motivo:
+  - V959 [C], porque não é cenário de plugin;
+  - V964 (FIFO), porque exige arquivo `!windows` e entrada em `.github/windows-skips.json`. A cobertura do Go está em
+    `TestD3_FIFONamedTrackfwYAML_DenyWithoutHanging`.
+- **Residual Rd-8 (V1):** fork é tratado como subagente. Fica documentado pelo arm51.
+- **Quebra de escopo:** o executor editou `.github/windows-skips.json` e depois reverteu. A árvore auditada só mexe em
+  `internal/opencodeplugin/`.
 
 ### ML-1C — Artefatos do próprio repositório e contrato (zeus)
 **Status:** ⬜ Pending
