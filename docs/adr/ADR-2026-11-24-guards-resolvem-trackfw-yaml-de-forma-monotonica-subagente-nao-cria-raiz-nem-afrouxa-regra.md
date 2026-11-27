@@ -119,9 +119,10 @@ decidem permissão de subagente. Ficam fora.
     catálogo têm Bash. Esta REQ fecha a porta das ferramentas de escrita, não a do shell.
   - **Fora de projeto:** escrita em `~/.claude/settings.json` não tem raiz, e o write-scope é de projeto
     (ML-FA, 2026-11-17).
-  - **OpenCode:** o write-scope não é instalado no OpenCode (T13, ROADMAP-2026-11-17), então o nome de ferramenta em
-    minúsculas não chega a ele.
-  - **`MultiEdit`:** fica fora do matcher. Um teste público de 2026 indica que as versões atuais do Claude Code não a emitem mais; não há confirmação oficial.
+  - ~~**OpenCode:** o write-scope não é instalado no OpenCode (T13, ROADMAP-2026-11-17), então o nome de ferramenta em
+    minúsculas não chega a ele.~~ **Fechado pela Emenda 1 (E3, E5).**
+  - ~~**`MultiEdit`:** fica fora do matcher.~~ **Fechado pela Emenda 1 (E1, E2).** A premissa caiu na issue #707: a
+    ferramenta segue ativa no Claude Code 2.1.319.
 
   Os dois últimos são outra causa (cobertura de ferramenta, não resolução de raiz) e seguem na
   REQ-2026-11-24 (`docs/req/REQ-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-code-nem-o-opencode.md`),

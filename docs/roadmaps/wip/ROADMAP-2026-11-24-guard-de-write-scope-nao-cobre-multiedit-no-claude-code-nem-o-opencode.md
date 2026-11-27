@@ -249,7 +249,7 @@ primeira passada, o PreToolUse saiu com dois grupos `Write|Edit|MultiEdit|Notebo
   Os testes de contagem reprovavam no commit do ML-1A.
 
 ### ML-1C — Artefatos do próprio repositório e contrato (zeus)
-**Status:** ⬜ Pending
+**Status:** ✅ Done
 **Dependencies:** ML-1A e ML-1B auditados.
 **Files affected:**
 - `.claude/settings.json` deste repositório: matchers novos, iguais à saída do gerador;
@@ -258,9 +258,15 @@ primeira passada, o PreToolUse saiu com dois grupos `Write|Edit|MultiEdit|Notebo
 - ADR-2026-11-24, seção Consequences: os itens `MultiEdit` e OpenCode passam a apontar para a Emenda 1.
 
 **Acceptance criteria:**
-- [ ] `./bin/trackfw validate` neste repositório sai sem `write_scope_not_wired` e sem aviso de presença do guard de
+- [x] `./bin/trackfw validate` neste repositório sai sem `write_scope_not_wired` e sem aviso de presença do guard de
       credencial
-- [ ] `docs/cli-parity.md` não lista R-5 nem R-6 como residual aberto
+- [x] `docs/cli-parity.md` não lista R-5 nem R-6 como residual aberto
+**Evidência:**
+- **`.claude/settings.json`:** é a saída byte a byte de `trackfw update`, gerada numa cópia isolada. Duas passadas
+  saíram idênticas.
+- **`validate --json`:** nenhum item de `write_scope`, `credential_guard` ou `guard_wiring`.
+- **`cli-parity.md`:** recebeu o matcher novo, a migração, a mensagem E4 e a seção "Write-scope no OpenCode".
+- **ADR:** os itens OpenCode e `MultiEdit` da seção Consequences foram riscados e apontam para a Emenda 1.
 
 **Wave gates:**
 ```bash

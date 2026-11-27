@@ -10366,7 +10366,7 @@ When a pattern such as `*.entry`, `.*`, or `*-entries` covers these paths, entri
 > REQ: `docs/req/REQ-2026-10-23-regras-de-escrita-dos-agentes-sao-aplicadas-pelo-harness-e-nao-pelo-texto-do-handoff.md`
 > ADR: `docs/adr/ADR-2026-10-23-regras-de-escrita-dos-agentes-sao-aplicadas-pelo-harness-e-nao-pelo-texto-do-handoff.md`
 
-`trackfw guard write-scope` é um PreToolUse hook que lê o payload de ferramentas `Write`, `Edit` e `NotebookEdit` do Claude Code e nega escrita em caminhos congelados. O projeto raiz é determinado pelo caminho do ALVO (não pelo cwd) para cobrir cenários de worktree.
+`trackfw guard write-scope` é um PreToolUse hook que lê o payload das ferramentas `Write`, `Edit`, `MultiEdit` e `NotebookEdit` do Claude Code e nega escrita em caminhos congelados. No OpenCode, o plugin `trackfw-guard.js` invoca o mesmo guard (ver "Write-scope no OpenCode" abaixo). O projeto raiz é determinado pelo caminho do ALVO (não pelo cwd) para cobrir cenários de worktree.
 
 **Linha de hook emitida pelo gerador (PS/POSIX — Claude Code only, §Z, sem forma cmd.exe):**
 
@@ -10374,7 +10374,7 @@ When a pattern such as `*.entry`, `.*`, or `*-entries` covers these paths, entri
 set ErrorActionPreference Continue -Force -WhatIf:0 -Confirm:0; set ConfirmPreference None -Force -WhatIf:0 -Confirm:0; set +eu; null=/dev/null; Set-StrictMode -Off 2>$null; emulate -R sh 2>$null; $LASTEXITCODE=2 2>$null; trackfw guard write-scope; LASTEXITCODE=$((2*!!$?)); $LASTEXITCODE=2*!!$LASTEXITCODE 2>$null; exit $LASTEXITCODE
 ```
 
-**Matcher:** `Write|Edit|NotebookEdit` — lista exata, `|` é separador, NÃO uma regex. NUNCA usar `Edit.*` (vira regex JavaScript que casa tudo começando com "Edit").
+**Matcher:** `Write|Edit|MultiEdit|NotebookEdit` (desde REQ-2026-11-24; o guard de credencial usa o mesmo matcher em PreToolUse e PostToolUse, e os dois comandos ficam no mesmo grupo) — lista exata, `|` é separador, NÃO uma regex. NUNCA usar `Edit.*` (vira regex JavaScript que casa tudo começando com "Edit").
 
 **Exit codes:** 0 = allow; 2 = deny (bloqueio). Exit 1 = error (fail-open no Claude Code PreToolUse) — todos os erros internos do guard saem com 2 (fail-closed, D3-F).
 
@@ -10400,12 +10400,23 @@ write_scope:
 YAML inválido → deny (fail-closed). Extensão adiciona entradas, nunca remove os defaults.
 
 **Regra `write_scope_not_wired`** (`validate`):
-Aviso (severidade default `warning`, nunca `error` até a próxima versão major) quando `.claude/settings.json` não tem o PreToolUse `Write|Edit|NotebookEdit` com o comando canônico do write-scope. `trackfw init`/`trackfw update` instalam o hook automaticamente.
+Aviso (severidade default `warning`, nunca `error` até a próxima versão major) quando `.claude/settings.json` não tem o PreToolUse `Write|Edit|MultiEdit|NotebookEdit` com o comando canônico do write-scope. `trackfw init`/`trackfw update` instalam o hook automaticamente. Com o matcher anterior (`Write|Edit|NotebookEdit`) e um comando válido, a mensagem diz `has outdated matcher` e manda rodar `trackfw update`, em vez de "missing" (E4, ADR-2026-11-24 Emenda 1).
+
+**Migração no `trackfw update`:** os matchers `Write|Edit` (guard de credencial, Pre e Post) e `Write|Edit|NotebookEdit` (write-scope) são renomeados para `Write|Edit|MultiEdit|NotebookEdit`. Já na primeira passada sobra exatamente uma ocorrência de cada comando de guard por evento. Um grupo que também tem um hook do usuário é preservado (padrão do `migrateGuardHookMatcher`, #528).
 
 **Regra `write_scope_guard_hook_resolvable`** (`validate`):
-Aviso de migração D18 (severidade default `warning`, sempre warning, nunca violation — roteado exclusivamente via `applyRuleWarnOnly`) quando `.claude/settings.json` tem um hook `Write|Edit|NotebookEdit` com a forma legada D18 (`LegacyD18WriteScopePSPOSIX` em `guard_generations.go`) em vez da forma K atual. A chave é separada de `write_scope_not_wired` para que silenciar a ausência do hook não silencie também o aviso de migração, e para que ferramentas possam distinguir "hook ausente" de "hook presente mas desatualizado". A forma legada é aceita como hook ligado (não dispara `write_scope_not_wired`); apenas o aviso de migração é emitido. Rode `trackfw update` para migrar. Análogo a `credential_guard_hook_resolvable` / `git_branch_guard_hook_resolvable`, que cumprem o mesmo papel para os outros guards.
+Aviso de migração D18 (severidade default `warning`, sempre warning, nunca violation — roteado exclusivamente via `applyRuleWarnOnly`) quando `.claude/settings.json` tem um hook `Write|Edit|MultiEdit|NotebookEdit` com a forma legada D18 (`LegacyD18WriteScopePSPOSIX` em `guard_generations.go`) em vez da forma K atual. A chave é separada de `write_scope_not_wired` para que silenciar a ausência do hook não silencie também o aviso de migração, e para que ferramentas possam distinguir "hook ausente" de "hook presente mas desatualizado". A forma legada é aceita como hook ligado (não dispara `write_scope_not_wired`); apenas o aviso de migração é emitido. Rode `trackfw update` para migrar. Análogo a `credential_guard_hook_resolvable` / `git_branch_guard_hook_resolvable`, que cumprem o mesmo papel para os outros guards.
 
-**Ordering constraint:** o hook em `.claude/settings.json` deve ser instalado APENAS quando o binário já tem `write-scope` disponível. Instalar o hook contra a versão anterior (que trata `write-scope` como subcomando desconhecido → exit 2 via guardError) nega todas as operações Write/Edit/NotebookEdit na sessão.
+**Ordering constraint:** o hook em `.claude/settings.json` deve ser instalado APENAS quando o binário já tem `write-scope` disponível. Instalar o hook contra a versão anterior (que trata `write-scope` como subcomando desconhecido → exit 2 via guardError) nega todas as operações Write/Edit/MultiEdit/NotebookEdit na sessão.
+
+**Write-scope no OpenCode (REQ-2026-11-24, ADR-2026-11-24 Emenda 1 E3/E5):** o plugin `trackfw-guard.js` chama `trackfw guard write-scope` depois do guard de credencial, para `write`, `edit`, `patch` e `apply_patch`.
+- **Nomes de ferramenta:** `write` vira `Write` e `edit` vira `Edit`. Cada alvo de `patch`/`apply_patch` vira uma chamada `Write`, inclusive `Delete File`, `Move to`, `rename from/to` e `copy from/to`.
+- **`git apply -pN`:** nos alvos de cabeçalho unificado ou git, cada sufixo com 1 a k componentes iniciais removidos também é verificado, re-enraizado no projeto. O primeiro deny bloqueia. Não há varredura de menções no texto livre.
+- **Subagente no V2** (`setup`, OpenCode 2.x): a chamada é de subagente quando `ctx.session.get({sessionID})` devolve `parentID != null && fork == null`. O fork também grava `parentID`. O hook é async: uma promise rejeitada bloqueia a ferramenta (`Effect.tryPromise`).
+- **Subagente no V1** (`server`, OpenCode 1.x): a chamada é de subagente quando `client.session.get` devolve `parentID != null`. O V1 não tem `fork`, então um fork é tratado como subagente (residual Rd-8, que falha fechado).
+- **Payload de subagente:** leva `agent_id` = sessionID e, no V2, `agent_type` = `event.agent`.
+- **Fail-closed:** se a consulta de sessão falhar ou voltar vazia, ou se o `client` estiver ausente, a chamada é tratada como subagente. Um `write`/`edit` de subagente sem campo de caminho é negado.
+- **Gate:** `internal/opencodeplugin/opencodeplugin_jsruntime_test.go`, arms 34–66.
 
 **D4 — Escopo por despacho (ML-3B/ML-3C, subagentes com `agent_id` presente):**
 
