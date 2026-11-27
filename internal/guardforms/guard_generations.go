@@ -89,6 +89,14 @@ const (
 	// never executed by cmd.exe.
 	// D18 ML-2I (REQ-2026-11-13): six-segment preamble (see CredentialCurrentPSPOSIX).
 	WriteScopeCurrentPSPOSIX = `set ErrorActionPreference Continue -Force -WhatIf:0 -Confirm:0; set ConfirmPreference None -Force -WhatIf:0 -Confirm:0; set +eu; null=/dev/null; Set-StrictMode -Off 2>$null; emulate -R sh 2>$null; $LASTEXITCODE=2 2>$null; trackfw guard write-scope; LASTEXITCODE=$((2*!!$?)); $LASTEXITCODE=2*!!$LASTEXITCODE 2>$null; exit $LASTEXITCODE`
+
+	// WriteScopeMatcher is the exact list matcher for Claude Code write-scope and
+	// credential guard hooks covering write tools.
+	// E1/E2 (ADR-2026-11-24 Emenda 1): Write|Edit|MultiEdit|NotebookEdit replaces
+	// Write|Edit (credential) and Write|Edit|NotebookEdit (write-scope).
+	// List-exact, not regex (§Z Wave 0 / ADR-2026-10-23).
+	// Single source of truth consumed by generators, validators and tests.
+	WriteScopeMatcher = "Write|Edit|MultiEdit|NotebookEdit"
 )
 
 // ─── Global (--global) current forms ───────────────────────────────────────

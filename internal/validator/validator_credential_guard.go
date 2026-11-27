@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/kgsaran/trackfw/internal/agentconfig"
+	"github.com/kgsaran/trackfw/internal/guardforms"
 	"github.com/kgsaran/trackfw/internal/hookschema"
 	"github.com/kgsaran/trackfw/internal/pathanchor"
 )
@@ -880,8 +881,8 @@ var credentialGuardRequiredEntries = []credentialGuardRequiredEntry{
 		events: []credentialGuardRequiredEvent{
 			{hookEvent: "PreToolUse", matcher: "Bash|PowerShell"},
 			{hookEvent: "PreToolUse", matcher: "Read"},
-			// E2 (REQ-2026-11-24): Write|Edit|MultiEdit|NotebookEdit replaces Write|Edit.
-			{hookEvent: "PreToolUse", matcher: "Write|Edit|MultiEdit|NotebookEdit"},
+			// E2 (REQ-2026-11-24): guardforms.WriteScopeMatcher replaces Write|Edit.
+			{hookEvent: "PreToolUse", matcher: guardforms.WriteScopeMatcher},
 		},
 		warnOnly: true,
 		schema:   hookCmdSchemaNested,

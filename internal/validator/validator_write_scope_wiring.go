@@ -6,7 +6,7 @@ package validator
 // Rule: write_scope_not_wired
 //
 // Warns when .claude/settings.json does not have a PreToolUse entry with
-// matcher "Write|Edit|MultiEdit|NotebookEdit" and the write-scope guard command.
+// matcher guardforms.WriteScopeMatcher and the write-scope guard command.
 //
 // Default severity: "warning" (ruleDefaults). The rule is not a violation until the
 // next major version, per ML-3A contract item 7.
@@ -34,7 +34,9 @@ import (
 	"github.com/kgsaran/trackfw/internal/guardforms"
 )
 
-const writeScopeWiringMatcher = "Write|Edit|MultiEdit|NotebookEdit"
+// writeScopeWiringMatcher is the exact list matcher this rule validates.
+// Single source of truth: guardforms.WriteScopeMatcher (M1 / ML-2C REQ-2026-11-24).
+const writeScopeWiringMatcher = guardforms.WriteScopeMatcher
 
 // writeScopeWiringLegacyMatcher is the old matcher before E1/E4 (REQ-2026-11-24).
 // Entries with this matcher and a valid write-scope command produce a "desatualizado" message.

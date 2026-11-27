@@ -324,7 +324,7 @@ go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
 M2, B1 e B2 entram no ML-2C, porque defeito conhecido se corrige agora.
 
 ### ML-2C — Corretivo: dedup pós-merge para todo par (matcher, guard) e achados de qualidade (apolo-tf)
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Origem:** F2 do ML-2A; M1, M2, B1 e B2 do ML-2B.
 **Files affected:**
 - `internal/guardforms/guard_generations.go`: constante exportada `WriteScopeMatcher = "Write|Edit|MultiEdit|NotebookEdit"`;
@@ -354,17 +354,29 @@ M2, B1 e B2 entram no ML-2C, porque defeito conhecido se corrige agora.
 Também `trackfw update`/`init` fora de `t.TempDir()`.
 
 **Acceptance criteria:**
-- [ ] teste novo com dois grupos `Bash` separados (credential num, git-branch no outro), nas duas ordens, e com dois
+- [x] teste novo com dois grupos `Bash` separados (credential num, git-branch no outro), nas duas ordens, e com dois
       grupos `Bash|PowerShell` separados: depois de **uma** chamada de `InjectClaudeHooks` há exatamente 1 credential e
       1 git-branch no PreToolUse shell e 1 credential no PostToolUse shell; uma 2ª chamada deixa o arquivo idêntico
       byte a byte
-- [ ] contra-braço: com o dedup pós-merge desligado, o teste novo reprova (medido e relatado; mutação revertida)
-- [ ] o mesmo cenário para dois grupos `Read` separados
-- [ ] os testes ML-1A2 existentes passam sem editar asserção
-- [ ] braço B2 afirma `"is a frozen path"`
-- [ ] `grep -rn '"Write|Edit|MultiEdit|NotebookEdit"' internal --include=*.go | grep -v _test.go` só mostra
+- [x] contra-braço: com o dedup pós-merge desligado, o teste novo reprova (medido e relatado; mutação revertida)
+- [x] o mesmo cenário para dois grupos `Read` separados
+- [x] os testes ML-1A2 existentes passam sem editar asserção
+- [x] braço B2 afirma `"is a frozen path"`
+- [x] `grep -rn '"Write|Edit|MultiEdit|NotebookEdit"' internal --include=*.go | grep -v _test.go` só mostra
       `internal/guardforms/`
-- [ ] todo teste novo declara no relatório, em uma frase, a conclusão que afirma
+- [x] todo teste novo declara no relatório, em uma frase, a conclusão que afirma
+
+**Auditoria:**
+- Diff lido nos 6 arquivos. `deduplicateGuardEnvelopes` cobre os 8 pares e roda depois do último merge.
+- `go build`/`go vet` rc=0.
+- Os 5 testes novos e o braço B2 passam pelo nome exato:
+  - `TestInjectClaudeHooks_SeparateBashGroups_NoDuplicate`;
+  - `_SeparateBashGroupsInverted_NoDuplicate`;
+  - `_SeparateBashGroups_Idempotent` (`bytes.Equal` na 2ª chamada);
+  - `_SeparateClaudeShellGroups_NoDuplicate`;
+  - `_SeparateReadGroups_NoDuplicate`;
+  - `TestGuardWriteScope_MultiEdit_FrozenPath_Deny`, que afirma `"is a frozen path"`.
+- Contra-braço relatado pelo executor: sem a chamada, os 3 `SeparateBash*` e os testes ML-1A2 reprovam.
 
 **Wave gates:**
 ```bash

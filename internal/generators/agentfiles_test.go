@@ -1970,6 +1970,282 @@ func TestInjectClaudeHooks_E1E2UserCommandPreservedAfterMigration(t *testing.T) 
 	}
 }
 
+// ─── ML-2C tests (REQ-2026-11-24): post-merge dedup via deduplicateGuardEnvelopes ───────────
+
+// TestInjectClaudeHooks_SeparateBashGroups_NoDuplicate is the braço test for ML-2C F2.
+//
+// Fixture: two separate "Bash" groups — credential in the first, git-branch in the second
+// (normal order). After E1/E2 rename both become claudeShellMatcher envelopes; mergeClaudeHookArray
+// appends git-branch to the first envelope while the second envelope still carries git-branch.
+// deduplicateGuardEnvelopes must collapse the duplicate so that exactly 1 credential and
+// 1 git-branch appear in PreToolUse[claudeShellMatcher], and 1 credential in PostToolUse.
+//
+// Rule reconciliation: credential count=1 and git-branch count=1 affirm that
+// deduplicateGuardEnvelopes collapsed the git-branch duplicate that mergeClaudeHookArray
+// introduced by appending into the first renamed envelope while the second still held the same
+// command. Without deduplicateGuardEnvelopes this test fails (git-branch count=2).
+func TestInjectClaudeHooks_SeparateBashGroups_NoDuplicate(t *testing.T) {
+	dir := t.TempDir()
+	agentHome := t.TempDir()
+	t.Setenv("HOME", agentHome)
+	t.Setenv("USERPROFILE", agentHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+
+	fixture := map[string]interface{}{
+		"hooks": map[string]interface{}{
+			"PreToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Bash",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+				map[string]interface{}{
+					"matcher": "Bash",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardGitBranchCmdPSPOSIX}},
+				},
+			},
+			"PostToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Bash",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+			},
+		},
+	}
+	helperWriteJSON(t, filepath.Join(dir, ".claude", "settings.json"), fixture)
+
+	if err := InjectClaudeHooks(dir); err != nil {
+		t.Fatalf("InjectClaudeHooks failed: %v", err)
+	}
+
+	data := helperReadJSON(t, filepath.Join(dir, ".claude", "settings.json"))
+	assertSeparateBashGroupsExactlyOneEach(t, data)
+}
+
+// TestInjectClaudeHooks_SeparateBashGroupsInverted_NoDuplicate is the inverted-order braço
+// for ML-2C F2.
+//
+// Fixture: git-branch FIRST, credential SECOND in separate "Bash" groups.
+// After rename, mergeClaudeHookArray appends credential to the first envelope while the second
+// still holds credential → credential duplicated.
+//
+// Rule reconciliation: credential count=1 affirms that deduplicateGuardEnvelopes collapsed the
+// credential duplicate that arises when credential is in the second renamed envelope and
+// mergeClaudeHookArray appended it to the first. Without the fix credential count=2.
+func TestInjectClaudeHooks_SeparateBashGroupsInverted_NoDuplicate(t *testing.T) {
+	dir := t.TempDir()
+	agentHome := t.TempDir()
+	t.Setenv("HOME", agentHome)
+	t.Setenv("USERPROFILE", agentHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+
+	fixture := map[string]interface{}{
+		"hooks": map[string]interface{}{
+			"PreToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Bash",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardGitBranchCmdPSPOSIX}},
+				},
+				map[string]interface{}{
+					"matcher": "Bash",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+			},
+			"PostToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Bash",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+			},
+		},
+	}
+	helperWriteJSON(t, filepath.Join(dir, ".claude", "settings.json"), fixture)
+
+	if err := InjectClaudeHooks(dir); err != nil {
+		t.Fatalf("InjectClaudeHooks failed: %v", err)
+	}
+
+	data := helperReadJSON(t, filepath.Join(dir, ".claude", "settings.json"))
+	assertSeparateBashGroupsExactlyOneEach(t, data)
+}
+
+// TestInjectClaudeHooks_SeparateBashGroups_Idempotent verifies that two InjectClaudeHooks
+// calls on the two-separate-"Bash"-groups fixture produce byte-identical output.
+//
+// Rule reconciliation: idempotence affirms that deduplicateGuardEnvelopes eliminates both
+// duplicate envelopes on the first run, leaving nothing for the second run to collapse.
+// Without the fix the second run differs because it collapses what the first left behind.
+func TestInjectClaudeHooks_SeparateBashGroups_Idempotent(t *testing.T) {
+	dir := t.TempDir()
+	agentHome := t.TempDir()
+	t.Setenv("HOME", agentHome)
+	t.Setenv("USERPROFILE", agentHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+
+	settingsPath := filepath.Join(dir, ".claude", "settings.json")
+	fixture := map[string]interface{}{
+		"hooks": map[string]interface{}{
+			"PreToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Bash",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+				map[string]interface{}{
+					"matcher": "Bash",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardGitBranchCmdPSPOSIX}},
+				},
+			},
+			"PostToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Bash",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+			},
+		},
+	}
+	helperWriteJSON(t, settingsPath, fixture)
+
+	if err := InjectClaudeHooks(dir); err != nil {
+		t.Fatalf("first InjectClaudeHooks failed: %v", err)
+	}
+	after1, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatalf("reading after first run: %v", err)
+	}
+
+	if err := InjectClaudeHooks(dir); err != nil {
+		t.Fatalf("second InjectClaudeHooks failed: %v", err)
+	}
+	after2, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatalf("reading after second run: %v", err)
+	}
+
+	if !bytes.Equal(after1, after2) {
+		t.Errorf("InjectClaudeHooks is not idempotent for separate-Bash-groups fixture:\nrun 1:\n%s\nrun 2:\n%s", after1, after2)
+	}
+}
+
+// TestInjectClaudeHooks_SeparateClaudeShellGroups_NoDuplicate exercises the same F2 bug
+// when the fixture already carries claudeShellMatcher ("Bash|PowerShell") groups, bypassing
+// the "Bash" rename step entirely.
+//
+// Rule reconciliation: git-branch count=1 affirms that deduplicateGuardEnvelopes collapsed
+// the duplicate introduced by mergeClaudeHookArray when both envelopes already share the
+// canonical matcher. Without the fix git-branch count=2.
+func TestInjectClaudeHooks_SeparateClaudeShellGroups_NoDuplicate(t *testing.T) {
+	dir := t.TempDir()
+	agentHome := t.TempDir()
+	t.Setenv("HOME", agentHome)
+	t.Setenv("USERPROFILE", agentHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+
+	fixture := map[string]interface{}{
+		"hooks": map[string]interface{}{
+			"PreToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": claudeShellMatcher,
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+				map[string]interface{}{
+					"matcher": claudeShellMatcher,
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardGitBranchCmdPSPOSIX}},
+				},
+			},
+			"PostToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": claudeShellMatcher,
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+			},
+		},
+	}
+	helperWriteJSON(t, filepath.Join(dir, ".claude", "settings.json"), fixture)
+
+	if err := InjectClaudeHooks(dir); err != nil {
+		t.Fatalf("InjectClaudeHooks failed: %v", err)
+	}
+
+	data := helperReadJSON(t, filepath.Join(dir, ".claude", "settings.json"))
+	assertSeparateBashGroupsExactlyOneEach(t, data)
+}
+
+// TestInjectClaudeHooks_SeparateReadGroups_NoDuplicate exercises the F2 scenario for the
+// "Read" matcher: G1 carries a user-only command, G2 carries credential.
+// mergeClaudeHookArray appends credential to G1 while G2 still holds credential → duplicated.
+// deduplicateGuardEnvelopes must collapse the duplicate and leave the user command intact.
+//
+// Rule reconciliation: credential count=1 and user-command survival affirm that
+// deduplicateGuardEnvelopes removed the duplicate from the second Read envelope without
+// disturbing the user-owned command in the first envelope.
+// Without the fix credential count=2.
+func TestInjectClaudeHooks_SeparateReadGroups_NoDuplicate(t *testing.T) {
+	const userReadHook = "echo user-read-hook"
+	dir := t.TempDir()
+	agentHome := t.TempDir()
+	t.Setenv("HOME", agentHome)
+	t.Setenv("USERPROFILE", agentHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+
+	fixture := map[string]interface{}{
+		"hooks": map[string]interface{}{
+			"PreToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Read",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": userReadHook}},
+				},
+				map[string]interface{}{
+					"matcher": "Read",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+			},
+			"PostToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Read",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+			},
+		},
+	}
+	helperWriteJSON(t, filepath.Join(dir, ".claude", "settings.json"), fixture)
+
+	if err := InjectClaudeHooks(dir); err != nil {
+		t.Fatalf("InjectClaudeHooks failed: %v", err)
+	}
+
+	data := helperReadJSON(t, filepath.Join(dir, ".claude", "settings.json"))
+
+	if n := helperCountClaudeHook(data, "PreToolUse", "Read", guardCredentialCmdPSPOSIX); n != 1 {
+		t.Errorf("PreToolUse[Read] credential-guard: want 1, got %d", n)
+	}
+	if !helperHasClaudeHook(data, "PreToolUse", "Read", userReadHook) {
+		t.Error("PreToolUse[Read] user hook disappeared after migration")
+	}
+	if n := helperCountClaudeHook(data, "PostToolUse", "Read", guardCredentialCmdPSPOSIX); n != 1 {
+		t.Errorf("PostToolUse[Read] credential-guard: want 1, got %d", n)
+	}
+}
+
+// assertSeparateBashGroupsExactlyOneEach checks that PreToolUse/claudeShellMatcher has exactly
+// one credential and one git-branch guard, and PostToolUse/claudeShellMatcher has exactly one
+// credential guard. Used by all ML-2C Bash/claudeShellMatcher scenarios.
+func assertSeparateBashGroupsExactlyOneEach(t *testing.T, data map[string]interface{}) {
+	t.Helper()
+	if n := helperCountClaudeHook(data, "PreToolUse", claudeShellMatcher, guardCredentialCmdPSPOSIX); n != 1 {
+		t.Errorf("PreToolUse[%s] credential-guard: want 1, got %d", claudeShellMatcher, n)
+	}
+	if n := helperCountClaudeHook(data, "PreToolUse", claudeShellMatcher, guardGitBranchCmdPSPOSIX); n != 1 {
+		t.Errorf("PreToolUse[%s] git-branch-guard: want 1, got %d", claudeShellMatcher, n)
+	}
+	if n := helperCountClaudeHook(data, "PostToolUse", claudeShellMatcher, guardCredentialCmdPSPOSIX); n != 1 {
+		t.Errorf("PostToolUse[%s] credential-guard: want 1, got %d", claudeShellMatcher, n)
+	}
+}
+
 // TestAgentFilePath_MatchesInjectRulesForTool verifies that AgentFilePath returns the
 // same project-relative destination path that InjectRulesForTool uses when writing the
 // governance rules file.

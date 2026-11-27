@@ -405,7 +405,7 @@ func InjectClaudeHooks(rootDir string) error {
 		guardCredentialCmdPSPOSIX)
 
 	// E1/E2 (REQ-2026-11-24 / ADR-2026-11-24 Emenda 1): rename old credential and write-scope
-	// matchers to the new unified matcher "Write|Edit|MultiEdit|NotebookEdit" (writeScopeMatcher).
+	// matchers to the new unified matcher writeScopeMatcher (guardforms.WriteScopeMatcher).
 	// Must run BEFORE the D13 dedup so duplicates that arise from the rename are collapsed below.
 	// Note: command migration above (lines 353–385) already normalized commands to current form,
 	// so guardCmds can match against the current command strings.
@@ -440,7 +440,7 @@ func InjectClaudeHooks(rootDir string) error {
 	// per event on machines with global installed (~12 ms accepted cost, D15).
 	hooks["PreToolUse"] = mergeClaudeHookArray(hooks["PreToolUse"], claudeShellMatcher, guardCredentialCmdPSPOSIX)
 	// Read and write-tool coverage (ADR-2026-08-06 emenda 7, 2026-08-08 / E2 REQ-2026-11-24): always present.
-	// E2: credential guard write pair uses writeScopeMatcher ("Write|Edit|MultiEdit|NotebookEdit"),
+	// E2: credential guard write pair uses writeScopeMatcher (guardforms.WriteScopeMatcher),
 	// same value as the write-scope guard, so both guards co-locate in the same hook group.
 	hooks["PreToolUse"] = mergeClaudeHookArray(hooks["PreToolUse"], "Read", guardCredentialCmdPSPOSIX)
 	hooks["PreToolUse"] = mergeClaudeHookArray(hooks["PreToolUse"], writeScopeMatcher, guardCredentialCmdPSPOSIX)
@@ -465,24 +465,9 @@ func InjectClaudeHooks(rootDir string) error {
 	// No PostToolUse, no cmd.exe form, no Read coverage.
 	hooks["PreToolUse"] = mergeClaudeHookArray(hooks["PreToolUse"], writeScopeMatcher, guardWriteScopeCmdPSPOSIX)
 
-	// ML-1A2 corrective (REQ-2026-11-24): when a pre-fix config has separate "Write|Edit"
-	// (credential) and "Write|Edit|NotebookEdit" (write-scope) groups, E1/E2
-	// migrateGuardHookMatcher renames both to writeScopeMatcher, producing two envelopes
-	// with the same matcher. mergeClaudeHookArray always appends into the FIRST matching
-	// envelope; it does not scan later envelopes with the same matcher. As a result:
-	//   - normal order:   credential in group 1 → write-scope appended to group 1 by merge,
-	//                     but write-scope was already in group 2 → write-scope duplicated.
-	//   - inverted order: write-scope in group 1 → credential appended to group 1 by merge,
-	//                     but credential was already in group 2 → credential duplicated.
-	// Running D13 again after the two merges collapses both kinds of duplicate:
-	// the dedup's seenCmd flag is true for the first occurrence (kept) and drops subsequent
-	// ones (from the second envelope), which then becomes empty and is removed.
-	hooks["PreToolUse"] = migrateDedupGuardInNestedArray(hooks["PreToolUse"], writeScopeMatcher, guardCredentialCmdPSPOSIX, guardforms.CredentialLegacyPSPOSIX)
-	hooks["PreToolUse"] = migrateDedupGuardInNestedArray(hooks["PreToolUse"], writeScopeMatcher, guardWriteScopeCmdPSPOSIX, guardforms.WriteScopeLegacyPSPOSIX)
-	// PostToolUse: same scenario if a pre-fix config had a "Write|Edit" (credential) group and
-	// any other writeScopeMatcher group that could collide. Applied for consistency; typically
-	// a no-op since write-scope has no PostToolUse component.
-	hooks["PostToolUse"] = migrateDedupGuardInNestedArray(hooks["PostToolUse"], writeScopeMatcher, guardCredentialCmdPSPOSIX, guardforms.CredentialLegacyPSPOSIX)
+	// ML-2C (REQ-2026-11-24): post-merge dedup for all guard/matcher pairs emitted by this
+	// generator. Replaces the ML-1A2 writeScopeMatcher-only block; see deduplicateGuardEnvelopes.
+	deduplicateGuardEnvelopes(hooks)
 
 	root["hooks"] = hooks
 
@@ -494,6 +479,35 @@ func InjectClaudeHooks(rootDir string) error {
 	}
 	// write-containment-allowed: guarded by pathguard.RejectSymlinks at the enclosing write site
 	return os.WriteFile(path, append(out, '\n'), 0644)
+}
+
+// deduplicateGuardEnvelopes collapses guard-command duplicates that arise when
+// mergeClaudeHookArray appends a command into the first matching envelope while a
+// later envelope with the same matcher already carries that command.
+//
+// This must run AFTER every mergeClaudeHookArray call, because the merge only
+// looks at the first envelope (ML-1A2 / ML-2C, REQ-2026-11-24).
+//
+// Covered pairs (each match is per-event, then per-(matcher, guard) pair):
+//   - PreToolUse:  claudeShellMatcher × credential, claudeShellMatcher × git-branch
+//   - PreToolUse:  "Read"            × credential
+//   - PreToolUse:  writeScopeMatcher × credential, writeScopeMatcher × write-scope
+//   - PostToolUse: claudeShellMatcher × credential
+//   - PostToolUse: "Read"            × credential
+//   - PostToolUse: writeScopeMatcher × credential
+func deduplicateGuardEnvelopes(hooks map[string]interface{}) {
+	// PreToolUse: claude shell pair
+	hooks["PreToolUse"] = migrateDedupGuardInNestedArray(hooks["PreToolUse"], claudeShellMatcher, guardCredentialCmdPSPOSIX, guardforms.CredentialLegacyPSPOSIX)
+	hooks["PreToolUse"] = migrateDedupGuardInNestedArray(hooks["PreToolUse"], claudeShellMatcher, guardGitBranchCmdPSPOSIX, guardforms.GitBranchLegacyPSPOSIX)
+	// PreToolUse: Read pair
+	hooks["PreToolUse"] = migrateDedupGuardInNestedArray(hooks["PreToolUse"], "Read", guardCredentialCmdPSPOSIX, guardforms.CredentialLegacyPSPOSIX)
+	// PreToolUse: write-scope pair
+	hooks["PreToolUse"] = migrateDedupGuardInNestedArray(hooks["PreToolUse"], writeScopeMatcher, guardCredentialCmdPSPOSIX, guardforms.CredentialLegacyPSPOSIX)
+	hooks["PreToolUse"] = migrateDedupGuardInNestedArray(hooks["PreToolUse"], writeScopeMatcher, guardWriteScopeCmdPSPOSIX, guardforms.WriteScopeLegacyPSPOSIX)
+	// PostToolUse: all three matchers × credential
+	hooks["PostToolUse"] = migrateDedupGuardInNestedArray(hooks["PostToolUse"], claudeShellMatcher, guardCredentialCmdPSPOSIX, guardforms.CredentialLegacyPSPOSIX)
+	hooks["PostToolUse"] = migrateDedupGuardInNestedArray(hooks["PostToolUse"], "Read", guardCredentialCmdPSPOSIX, guardforms.CredentialLegacyPSPOSIX)
+	hooks["PostToolUse"] = migrateDedupGuardInNestedArray(hooks["PostToolUse"], writeScopeMatcher, guardCredentialCmdPSPOSIX, guardforms.CredentialLegacyPSPOSIX)
 }
 
 // Legacy root token is retained solely for exact migration of previously emitted hooks.
@@ -576,7 +590,8 @@ const (
 	// MultiEdit added in E1 (ADR-2026-11-24 Emenda 1 / REQ-2026-11-24).
 	// Same value is used for the credential guard write pair (E2).
 	// NEVER use "Edit.*": that is a JavaScript regex catching everything starting with "Edit".
-	writeScopeMatcher = "Write|Edit|MultiEdit|NotebookEdit"
+	// Single source of truth is guardforms.WriteScopeMatcher (M1 / ML-2C REQ-2026-11-24).
+	writeScopeMatcher = guardforms.WriteScopeMatcher
 
 	// claudeShellMatcher is the single canonical matcher for Claude Code shell-tool
 	// guard hooks (git-branch and credential). Claude Code names its primary shell tool
