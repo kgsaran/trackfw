@@ -226,6 +226,28 @@ grep -q "## ML-0B" docs/seguranca/2026-11-27-wave0-write-scope-multiedit-opencod
 - **Quebra de escopo:** o executor editou `.github/windows-skips.json` e depois reverteu. A árvore auditada só mexe em
   `internal/opencodeplugin/`.
 
+### ML-1A2 — Write-scope duplicado na primeira migração (apolo-tf)
+**Status:** ✅ Done
+**Motivo:** a auditoria do ML-1C rodou `trackfw update` numa cópia do `.claude/settings.json` deste repositório. Na
+primeira passada, o PreToolUse saiu com dois grupos `Write|Edit|MultiEdit|NotebookEdit` e o write-scope em ambos.
+- A segunda passada colapsa a duplicata.
+- O teste do ML-1A só checava presença, não contagem.
+- Viola o critério "exatamente uma entrada por guard e evento" (Cenário D).
+
+**Files affected:** `internal/generators/agentfiles.go`; `internal/generators/agentfiles_test.go`
+**Acceptance criteria:**
+- [x] depois de um `update` sobre a forma pré-fix deste repositório: credential Pre = 1, credential Post = 1,
+      write-scope Pre = 1, e nenhum matcher antigo
+- [x] a segunda passada produz o mesmo JSON da primeira; a ordem invertida dos grupos dá o mesmo resultado; hook de
+      usuário no mesmo envelope é preservado
+- [x] o teste de contagem reprova no código do commit do ML-1A
+**Auditoria:**
+- **Causa:** `mergeClaudeHookArray` só olha o primeiro envelope com o matcher. O dedup D13 roda antes do merge.
+- **Correção:** um dedup D13 depois do último merge.
+- **Reprodução pelo arquiteto, com o binário novo:** um grupo PreToolUse `[credential, write-scope]` e um PostToolUse
+  `[credential]`. A segunda passada sai byte-idêntica, e o validate não traz aviso de write-scope nem de credencial.
+  Os testes de contagem reprovavam no commit do ML-1A.
+
 ### ML-1C — Artefatos do próprio repositório e contrato (zeus)
 **Status:** ⬜ Pending
 **Dependencies:** ML-1A e ML-1B auditados.

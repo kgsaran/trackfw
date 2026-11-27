@@ -56,6 +56,33 @@ func helperHasClaudeHook(data map[string]interface{}, event, matcher, command st
 	return false
 }
 
+// helperCountClaudeHook counts how many times command appears across all inner hook
+// entries of every envelope with the given matcher in the given event array.
+// Use this instead of helperHasClaudeHook when the invariant is "exactly N", not
+// just "present".
+func helperCountClaudeHook(data map[string]interface{}, event, matcher, command string) int {
+	hooks, _ := data["hooks"].(map[string]interface{})
+	if hooks == nil {
+		return 0
+	}
+	arr, _ := hooks[event].([]interface{})
+	count := 0
+	for _, item := range arr {
+		obj, ok := item.(map[string]interface{})
+		if !ok || obj["matcher"] != matcher {
+			continue
+		}
+		innerHooks, _ := obj["hooks"].([]interface{})
+		for _, h := range innerHooks {
+			hObj, ok := h.(map[string]interface{})
+			if ok && hObj["command"] == command {
+				count++
+			}
+		}
+	}
+	return count
+}
+
 // --- Claude ---
 
 func TestInjectClaudeHooks_Create(t *testing.T) {
@@ -1660,14 +1687,19 @@ func TestInjectClaudeHooks_MigratesLegacyBashMatcherToClaudeShellMatcher(t *test
 // ("Write|Edit|NotebookEdit") to the new unified matcher ("Write|Edit|MultiEdit|NotebookEdit").
 //
 // What this test asserts (E1/E2 / REQ-2026-11-24): after the matcher upgrade, the generated
-// settings.json contains credential AND write-scope guards in one merged group under the new
-// matcher, and no entries under the old matchers remain.
+// settings.json contains credential AND write-scope guards — each exactly once — in the new
+// matcher group, and no entries remain under the old matchers.
+//
+// Rule reconciliation: each count assert affirms a specific conclusion of this ML.
+// credential count=1 affirms: E2 migration did not duplicate credential (ML-1A2).
+// write-scope count=1 affirms: E1 migration did not duplicate write-scope (ML-1A2).
 func TestInjectClaudeHooks_MigratesE1E2OldMatchers(t *testing.T) {
 	dir := t.TempDir()
 	agentHome := t.TempDir()
 	t.Setenv("HOME", agentHome)
 	t.Setenv("USERPROFILE", agentHome)
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
 
 	// Simulate a pre-E1/E2 settings.json: credential on "Write|Edit", write-scope on "Write|Edit|NotebookEdit".
 	legacy := map[string]interface{}{
@@ -1698,15 +1730,15 @@ func TestInjectClaudeHooks_MigratesE1E2OldMatchers(t *testing.T) {
 
 	data := helperReadJSON(t, filepath.Join(dir, ".claude", "settings.json"))
 
-	// After migration: both commands present under the new unified matcher.
-	if !helperHasClaudeHook(data, "PreToolUse", writeScopeMatcher, guardCredentialCmdPSPOSIX) {
-		t.Errorf("PreToolUse[%s] credential-guard missing after E2 matcher migration", writeScopeMatcher)
+	// After migration: both commands present under the new unified matcher, each exactly once.
+	if n := helperCountClaudeHook(data, "PreToolUse", writeScopeMatcher, guardCredentialCmdPSPOSIX); n != 1 {
+		t.Errorf("PreToolUse[%s] credential-guard: want 1 occurrence after E2 migration, got %d", writeScopeMatcher, n)
 	}
-	if !helperHasClaudeHook(data, "PreToolUse", writeScopeMatcher, guardWriteScopeCmdPSPOSIX) {
-		t.Errorf("PreToolUse[%s] write-scope-guard missing after E1 matcher migration", writeScopeMatcher)
+	if n := helperCountClaudeHook(data, "PreToolUse", writeScopeMatcher, guardWriteScopeCmdPSPOSIX); n != 1 {
+		t.Errorf("PreToolUse[%s] write-scope-guard: want 1 occurrence after E1 migration, got %d", writeScopeMatcher, n)
 	}
-	if !helperHasClaudeHook(data, "PostToolUse", writeScopeMatcher, guardCredentialCmdPSPOSIX) {
-		t.Errorf("PostToolUse[%s] credential-guard missing after E2 matcher migration", writeScopeMatcher)
+	if n := helperCountClaudeHook(data, "PostToolUse", writeScopeMatcher, guardCredentialCmdPSPOSIX); n != 1 {
+		t.Errorf("PostToolUse[%s] credential-guard: want 1 occurrence after E2 migration, got %d", writeScopeMatcher, n)
 	}
 
 	// Old matchers must be absent after migration.
@@ -1715,6 +1747,226 @@ func TestInjectClaudeHooks_MigratesE1E2OldMatchers(t *testing.T) {
 	}
 	if helperHasClaudeHook(data, "PreToolUse", "Write|Edit|NotebookEdit", guardWriteScopeCmdPSPOSIX) {
 		t.Error("PreToolUse[Write|Edit|NotebookEdit] write-scope-guard still present after E1 migration — old matcher should be gone")
+	}
+}
+
+// helperE1E2LegacyPreFixJSON returns a fixture that matches the exact structure in
+// docs/../scratchpad/ml1c/settings.pre-fix.json: separate Write|Edit (credential) and
+// Write|Edit|NotebookEdit (write-scope) groups in PreToolUse, and Write|Edit (credential)
+// in PostToolUse. This is the form produced by trackfw update before REQ-2026-11-24.
+func helperE1E2LegacyPreFixJSON() map[string]interface{} {
+	return map[string]interface{}{
+		"hooks": map[string]interface{}{
+			"PreToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Write|Edit",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+				map[string]interface{}{
+					"matcher": "Write|Edit|NotebookEdit",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardWriteScopeCmdPSPOSIX}},
+				},
+			},
+			"PostToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Write|Edit",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+			},
+		},
+	}
+}
+
+// assertE1E2ExactlyOneEach checks that PreToolUse/writeScopeMatcher has exactly one
+// occurrence of each guard command and that neither appears under the old matchers.
+func assertE1E2ExactlyOneEach(t *testing.T, data map[string]interface{}) {
+	t.Helper()
+	if n := helperCountClaudeHook(data, "PreToolUse", writeScopeMatcher, guardCredentialCmdPSPOSIX); n != 1 {
+		t.Errorf("PreToolUse[%s] credential-guard: want 1, got %d", writeScopeMatcher, n)
+	}
+	if n := helperCountClaudeHook(data, "PreToolUse", writeScopeMatcher, guardWriteScopeCmdPSPOSIX); n != 1 {
+		t.Errorf("PreToolUse[%s] write-scope-guard: want 1, got %d", writeScopeMatcher, n)
+	}
+	if helperHasClaudeHook(data, "PreToolUse", "Write|Edit", guardCredentialCmdPSPOSIX) {
+		t.Error("PreToolUse[Write|Edit] credential still present — old matcher must be gone")
+	}
+	if helperHasClaudeHook(data, "PreToolUse", "Write|Edit|NotebookEdit", guardWriteScopeCmdPSPOSIX) {
+		t.Error("PreToolUse[Write|Edit|NotebookEdit] write-scope still present — old matcher must be gone")
+	}
+}
+
+// TestInjectClaudeHooks_E1E2SeparateGroups_NoDuplicate is the braço test for ML-1A2.
+//
+// Fixture: the exact pre-fix form with Write|Edit[credential] and
+// Write|Edit|NotebookEdit[write-scope] as separate PreToolUse groups (credential first).
+// After ONE InjectClaudeHooks, each guard command must appear exactly once under
+// writeScopeMatcher; zero groups with old matchers remain.
+//
+// Rule reconciliation: write-scope count=1 affirms that after E1 rename produces two
+// writeScopeMatcher envelopes, the post-merge D13 collapses the duplicate introduced
+// by mergeClaudeHookArray co-locating write-scope in the first envelope.
+// This test must fail on the code before the ML-1A2 fix (write-scope count is 2).
+func TestInjectClaudeHooks_E1E2SeparateGroups_NoDuplicate(t *testing.T) {
+	dir := t.TempDir()
+	agentHome := t.TempDir()
+	t.Setenv("HOME", agentHome)
+	t.Setenv("USERPROFILE", agentHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+
+	helperWriteJSON(t, filepath.Join(dir, ".claude", "settings.json"), helperE1E2LegacyPreFixJSON())
+
+	if err := InjectClaudeHooks(dir); err != nil {
+		t.Fatalf("InjectClaudeHooks failed: %v", err)
+	}
+
+	data := helperReadJSON(t, filepath.Join(dir, ".claude", "settings.json"))
+	assertE1E2ExactlyOneEach(t, data)
+}
+
+// TestInjectClaudeHooks_E1E2SeparateGroups_Idempotent verifies that running
+// InjectClaudeHooks twice on the pre-fix fixture produces byte-identical output
+// on both runs.
+//
+// Rule reconciliation: idempotence affirms that the post-merge D13 passes
+// (ML-1A2 fix) eliminate the second writeScopeMatcher envelope on the first run,
+// so the second run has nothing left to collapse. Without the fix the second run
+// differs from the first because it collapses what the first left behind.
+// This test must fail on the code before the ML-1A2 fix.
+func TestInjectClaudeHooks_E1E2SeparateGroups_Idempotent(t *testing.T) {
+	dir := t.TempDir()
+	agentHome := t.TempDir()
+	t.Setenv("HOME", agentHome)
+	t.Setenv("USERPROFILE", agentHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+
+	settingsPath := filepath.Join(dir, ".claude", "settings.json")
+	helperWriteJSON(t, settingsPath, helperE1E2LegacyPreFixJSON())
+
+	if err := InjectClaudeHooks(dir); err != nil {
+		t.Fatalf("first InjectClaudeHooks failed: %v", err)
+	}
+	after1, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatalf("reading after first run: %v", err)
+	}
+
+	if err := InjectClaudeHooks(dir); err != nil {
+		t.Fatalf("second InjectClaudeHooks failed: %v", err)
+	}
+	after2, err := os.ReadFile(settingsPath)
+	if err != nil {
+		t.Fatalf("reading after second run: %v", err)
+	}
+
+	if !bytes.Equal(after1, after2) {
+		t.Errorf("InjectClaudeHooks is not idempotent:\nrun 1:\n%s\nrun 2:\n%s", after1, after2)
+	}
+}
+
+// TestInjectClaudeHooks_E1E2SeparateGroupsInvertedOrder_NoDuplicate is the inverted-order
+// braço test for ML-1A2.
+//
+// Fixture: Write|Edit|NotebookEdit[write-scope] FIRST, then Write|Edit[credential].
+// After ONE InjectClaudeHooks, the same invariant must hold: each guard command appears
+// exactly once under writeScopeMatcher, zero groups with old matchers.
+//
+// Rule reconciliation: credential count=1 affirms that the post-merge D13 collapses the
+// credential duplicate that arises when write-scope is in the first renamed envelope and
+// mergeClaudeHookArray appends credential there while credential was already in the second
+// envelope.
+// This test must fail on the code before the ML-1A2 fix (credential count is 2).
+func TestInjectClaudeHooks_E1E2SeparateGroupsInvertedOrder_NoDuplicate(t *testing.T) {
+	dir := t.TempDir()
+	agentHome := t.TempDir()
+	t.Setenv("HOME", agentHome)
+	t.Setenv("USERPROFILE", agentHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+
+	// Inverted: write-scope group before credential group.
+	fixture := map[string]interface{}{
+		"hooks": map[string]interface{}{
+			"PreToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Write|Edit|NotebookEdit",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardWriteScopeCmdPSPOSIX}},
+				},
+				map[string]interface{}{
+					"matcher": "Write|Edit",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+			},
+			"PostToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Write|Edit",
+					"hooks":   []interface{}{map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX}},
+				},
+			},
+		},
+	}
+	helperWriteJSON(t, filepath.Join(dir, ".claude", "settings.json"), fixture)
+
+	if err := InjectClaudeHooks(dir); err != nil {
+		t.Fatalf("InjectClaudeHooks failed: %v", err)
+	}
+
+	data := helperReadJSON(t, filepath.Join(dir, ".claude", "settings.json"))
+	assertE1E2ExactlyOneEach(t, data)
+}
+
+// TestInjectClaudeHooks_E1E2UserCommandPreservedAfterMigration is the contra-braço.
+//
+// Fixture: a Write|Edit group with credential AND a user-owned "echo user-hook" command
+// co-located in the same envelope.
+// After migration the user command must survive under Write|Edit, credential must appear
+// under writeScopeMatcher, and credential must NOT appear under Write|Edit.
+//
+// Rule reconciliation: affirms that migrateGuardHookMatcher's mixed-envelope path (guard
+// extracted, non-guard retained) is not broken by the ML-1A2 post-merge D13 passes.
+// This test should pass on the code before AND after the fix.
+func TestInjectClaudeHooks_E1E2UserCommandPreservedAfterMigration(t *testing.T) {
+	const userCmd = "echo user-hook"
+	dir := t.TempDir()
+	agentHome := t.TempDir()
+	t.Setenv("HOME", agentHome)
+	t.Setenv("USERPROFILE", agentHome)
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+
+	fixture := map[string]interface{}{
+		"hooks": map[string]interface{}{
+			"PreToolUse": []interface{}{
+				map[string]interface{}{
+					"matcher": "Write|Edit",
+					"hooks": []interface{}{
+						map[string]interface{}{"type": "command", "command": guardCredentialCmdPSPOSIX},
+						map[string]interface{}{"type": "command", "command": userCmd},
+					},
+				},
+			},
+		},
+	}
+	helperWriteJSON(t, filepath.Join(dir, ".claude", "settings.json"), fixture)
+
+	if err := InjectClaudeHooks(dir); err != nil {
+		t.Fatalf("InjectClaudeHooks failed: %v", err)
+	}
+
+	data := helperReadJSON(t, filepath.Join(dir, ".claude", "settings.json"))
+
+	// User command must survive under the old matcher (mixed envelope stays).
+	if !helperHasClaudeHook(data, "PreToolUse", "Write|Edit", userCmd) {
+		t.Error("PreToolUse[Write|Edit] user hook disappeared after migration")
+	}
+	// Credential must be re-added under the new matcher.
+	if n := helperCountClaudeHook(data, "PreToolUse", writeScopeMatcher, guardCredentialCmdPSPOSIX); n != 1 {
+		t.Errorf("PreToolUse[%s] credential-guard: want 1, got %d", writeScopeMatcher, n)
+	}
+	// Credential must NOT remain under the old matcher.
+	if helperHasClaudeHook(data, "PreToolUse", "Write|Edit", guardCredentialCmdPSPOSIX) {
+		t.Error("PreToolUse[Write|Edit] credential-guard still present — should have been extracted to writeScopeMatcher")
 	}
 }
 

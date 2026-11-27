@@ -465,6 +465,25 @@ func InjectClaudeHooks(rootDir string) error {
 	// No PostToolUse, no cmd.exe form, no Read coverage.
 	hooks["PreToolUse"] = mergeClaudeHookArray(hooks["PreToolUse"], writeScopeMatcher, guardWriteScopeCmdPSPOSIX)
 
+	// ML-1A2 corrective (REQ-2026-11-24): when a pre-fix config has separate "Write|Edit"
+	// (credential) and "Write|Edit|NotebookEdit" (write-scope) groups, E1/E2
+	// migrateGuardHookMatcher renames both to writeScopeMatcher, producing two envelopes
+	// with the same matcher. mergeClaudeHookArray always appends into the FIRST matching
+	// envelope; it does not scan later envelopes with the same matcher. As a result:
+	//   - normal order:   credential in group 1 → write-scope appended to group 1 by merge,
+	//                     but write-scope was already in group 2 → write-scope duplicated.
+	//   - inverted order: write-scope in group 1 → credential appended to group 1 by merge,
+	//                     but credential was already in group 2 → credential duplicated.
+	// Running D13 again after the two merges collapses both kinds of duplicate:
+	// the dedup's seenCmd flag is true for the first occurrence (kept) and drops subsequent
+	// ones (from the second envelope), which then becomes empty and is removed.
+	hooks["PreToolUse"] = migrateDedupGuardInNestedArray(hooks["PreToolUse"], writeScopeMatcher, guardCredentialCmdPSPOSIX, guardforms.CredentialLegacyPSPOSIX)
+	hooks["PreToolUse"] = migrateDedupGuardInNestedArray(hooks["PreToolUse"], writeScopeMatcher, guardWriteScopeCmdPSPOSIX, guardforms.WriteScopeLegacyPSPOSIX)
+	// PostToolUse: same scenario if a pre-fix config had a "Write|Edit" (credential) group and
+	// any other writeScopeMatcher group that could collide. Applied for consistency; typically
+	// a no-op since write-scope has no PostToolUse component.
+	hooks["PostToolUse"] = migrateDedupGuardInNestedArray(hooks["PostToolUse"], writeScopeMatcher, guardCredentialCmdPSPOSIX, guardforms.CredentialLegacyPSPOSIX)
+
 	root["hooks"] = hooks
 
 	// ML-6B: use marshalJSONNoEscape so that '>' in the D11 hook line
