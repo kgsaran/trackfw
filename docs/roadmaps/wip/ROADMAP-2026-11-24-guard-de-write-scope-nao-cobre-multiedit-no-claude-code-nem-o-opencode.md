@@ -280,32 +280,100 @@ go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
 > Dependencies: Wave 1 completa. ML-2A e ML-2B escrevem arquivos distintos e rodam em paralelo.
 
 ### ML-2A — Red team (hades-tf)
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Files affected:** `docs/seguranca/2026-11-27-red-team-write-scope-multiedit-opencode.md` (novo)
 **Acceptance criteria:**
-- [ ] tentativas de contorno medidas no binário da branch, com rc por tentativa:
+- [x] tentativas de contorno medidas no binário da branch, com rc por tentativa:
   - grafia de ferramenta;
   - payload `MultiEdit` sem `file_path`;
   - matcher duplicado depois do `update`;
   - patch com alvo ofuscado (aspas git, octal, `./`, `..`, caixa);
   - sessão sem `parentID` escrevendo fora;
   - fork no V2.
-- [ ] todo achado tem severidade e correção proposta, ou é residual declarado com o motivo
+- [x] todo achado tem severidade e correção proposta, ou é residual declarado com o motivo
+
+**Auditoria:** veredito REPROVA por F2. Foram 56 vetores medidos, sem bypass de segurança.
+- **F2:** dois grupos `Bash` separados deixam o guard de credencial duplicado na 1ª passada do `update`. A causa é a
+  mesma do ML-1A2: `mergeClaudeHookArray` para no primeiro envelope, e o dedup pós-merge só cobre
+  `writeScopeMatcher`. Confirmei no código (`agentfiles.go`, bloco pós-merge). O ML-2C corrige.
+- **F1 (grafias `multiedit`, `MULTIEDIT`...):** residual declarado, Rd-F1. O matcher do Claude Code é lista exata
+  por nome de ferramenta, então uma grafia que nenhum cliente emite nem dispara o hook. O lookup exato segue o mesmo
+  contrato de `Write`, `Edit` e `NotebookEdit`.
+- **F4:** o deny de N5 na sessão principal para caminho congelado em todas as sessões é correto sob `-p1`. Lacuna de
+  redação na E3 do ADR, fechada por nota na E3.
+- **F3:** a mutação do Hefesto foi revertida, sem efeito.
+- **Desvio:** o desvio 6 do relatório atribui a "algum agente" um `trackfw update` rodado na raiz do repo. Pelo
+  transcript, foi o próprio Hades, às 18:45:53Z. O `cd` para o scratchpad não persiste entre chamadas, e a 2ª
+  passada do cenário F2 rodou com cwd na raiz.
+  - Efeitos: `AGENTS.md`, `CLAUDE.md` e `GEMINI.md` ganharam o bloco de bootstrap da main (56aec825), fora do escopo;
+    `settings.json` e `scripts/` foram reescritos idênticos; `HOME` estava isolado.
+  - Os três arquivos não entram em commit desta REQ.
+  - A contagem "passe 2 = 6" do F2 não vale como medição. O ML-2C mede a convergência na 1ª passada.
 
 ### ML-2B — Revisão de qualidade (hefesto-tf)
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Files affected:** `docs/qualidade/2026-11-27-revisao-write-scope-multiedit-opencode.md` (novo)
 **Acceptance criteria:**
-- [ ] cada teste novo do ML-1A e do ML-1B confrontado com a frase de reconciliação do relatório
-- [ ] mutação manual dos pontos de decisão; cada uma reprova ao menos um teste:
+- [x] cada teste novo do ML-1A e do ML-1B confrontado com a frase de reconciliação do relatório
+- [x] mutação manual dos pontos de decisão; cada uma reprova ao menos um teste:
   - tirar `MultiEdit` do mapa;
   - tirar `&& fork == null`;
   - parar no primeiro alvo do patch.
+
+**Auditoria:** aprovado com ressalvas. 44 de 45 testes reconciliam, e as 7 de 7 mutações foram mortas. Os achados M1,
+M2, B1 e B2 entram no ML-2C, porque defeito conhecido se corrige agora.
+
+### ML-2C — Corretivo: dedup pós-merge para todo par (matcher, guard) e achados de qualidade (apolo-tf)
+**Status:** 🔄 In progress
+**Origem:** F2 do ML-2A; M1, M2, B1 e B2 do ML-2B.
+**Files affected:**
+- `internal/guardforms/guard_generations.go`: constante exportada `WriteScopeMatcher = "Write|Edit|MultiEdit|NotebookEdit"`;
+- `internal/generators/agentfiles.go`;
+- `internal/validator/validator_write_scope_wiring.go` e `internal/validator/validator_credential_guard.go`;
+- `internal/generators/agentfiles_test.go`;
+- `internal/commands/guard_write_scope_test.go`.
+
+**Actions:**
+1. **M1:** `writeScopeMatcher` (gerador), `writeScopeWiringMatcher` (validador) e o literal de
+   `validator_credential_guard.go` passam a referenciar `guardforms.WriteScopeMatcher`. Nenhum literal
+   `"Write|Edit|MultiEdit|NotebookEdit"` sobra em código Go fora de `guardforms` e de `_test.go`.
+2. **F2 + M2:** extrair `deduplicateGuardEnvelopes(hooks)`, que roda **depois do último** `mergeClaudeHookArray` e
+   aplica `migrateDedupGuardInNestedArray` a cada par emitido pelo gerador:
+   - PreToolUse: `claudeShellMatcher` com credential e git-branch; `"Read"` com credential; `writeScopeMatcher` com
+     credential e write-scope;
+   - PostToolUse: `claudeShellMatcher`, `"Read"` e `writeScopeMatcher` com credential.
+   - O bloco ML-1A2 atual é substituído pela chamada.
+   - Comentário na função: precisa rodar depois de qualquer `mergeClaudeHookArray`, porque o merge só anexa no
+     primeiro envelope com o matcher.
+3. **B1:** em `guard_write_scope_test.go`, os comentários das linhas ~109 e ~119 passam a citar
+   `Write|Edit|MultiEdit|NotebookEdit`, e a referência "line ~118" (~824) é corrigida.
+4. **B2:** acrescentar ao teste `MultiEdit` de caminho congelado um braço com alvo `.claude/settings.json` que
+   afirme `strings.Contains(stderr, "is a frozen path")`. O braço `trackfw.yaml` fica como cobertura da D1.
+
+**Proibido:** `internal/opencodeplugin/`, `scripts/`, `docs/`, `.claude/`, `AGENTS.md`, `CLAUDE.md` e `GEMINI.md`.
+Também `trackfw update`/`init` fora de `t.TempDir()`.
+
+**Acceptance criteria:**
+- [ ] teste novo com dois grupos `Bash` separados (credential num, git-branch no outro), nas duas ordens, e com dois
+      grupos `Bash|PowerShell` separados: depois de **uma** chamada de `InjectClaudeHooks` há exatamente 1 credential e
+      1 git-branch no PreToolUse shell e 1 credential no PostToolUse shell; uma 2ª chamada deixa o arquivo idêntico
+      byte a byte
+- [ ] contra-braço: com o dedup pós-merge desligado, o teste novo reprova (medido e relatado; mutação revertida)
+- [ ] o mesmo cenário para dois grupos `Read` separados
+- [ ] os testes ML-1A2 existentes passam sem editar asserção
+- [ ] braço B2 afirma `"is a frozen path"`
+- [ ] `grep -rn '"Write|Edit|MultiEdit|NotebookEdit"' internal --include=*.go | grep -v _test.go` só mostra
+      `internal/guardforms/`
+- [ ] todo teste novo declara no relatório, em uma frase, a conclusão que afirma
 
 **Wave gates:**
 ```bash
 test -f docs/seguranca/2026-11-27-red-team-write-scope-multiedit-opencode.md
 test -f docs/qualidade/2026-11-27-revisao-write-scope-multiedit-opencode.md
+go build ./...
+go vet ./...
+go test ./internal/guard/ ./internal/generators/ ./internal/validator/ ./internal/commands/ ./internal/guardforms/
+go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
 ```
 
 ## Wave 3 — Gate final

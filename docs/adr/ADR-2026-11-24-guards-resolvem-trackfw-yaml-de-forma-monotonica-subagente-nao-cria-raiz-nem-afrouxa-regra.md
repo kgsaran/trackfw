@@ -172,6 +172,9 @@ na issue #707: a ferramenta continua ativa na camada de permissão do Claude Cod
     `docs/cli-parity.md` cita `.claude/settings.json` 27 vezes.
   - O re-enraizamento só nega quando um sufixo cai num caminho congelado. Para subagente, isso já é desejado pela D1
     (`trackfw.yaml` aninhado).
+  - Também vale para a sessão principal nos caminhos congelados em todas as sessões (ex.: arquivo com
+    `trackfw:frozen`). `+++ sub/<caminho congelado>` é negado porque o `git apply` padrão (`-p1`) remove qualquer
+    primeiro componente, não só `a/`/`b/`. O deny é o comportamento pretendido, não falso positivo (ML-2A, F4).
 - Patch sem alvo extraível continua sendo recusado (F5 do `selfProtect`).
 - Parsing em Go (opção B) foi rejeitado: não tem precedente em `internal/guard/` e seria superfície nova. Cobertura
   parcial (opção C) foi rejeitada: contradiz o AC2 da REQ e deixa um defeito conhecido aberto.
