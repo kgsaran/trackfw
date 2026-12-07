@@ -392,13 +392,34 @@ go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
 > Dependencies: Wave 2 completa, achados corrigidos ou declarados.
 
 ### ML-3A — `make quality` e CI (zeus)
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Acceptance criteria:**
-- [ ] `make quality` rc=0 com a máquina ociosa, lendo o log inteiro
+- [x] `make quality` rc=0 com a máquina ociosa, lendo o log inteiro (3304 linhas; falsify 365 OK / 0 FAIL)
 - [ ] CI verde no PR, inclusive `windows-full-suites`
+
+### ML-3B — Corretivo: asserção do arm43 no Windows (apolo-tf)
+**Status:** 🔄 In progress
+**Origem:** PR #713, run 47936688933, `windows-full-suites`, que acusou falha nova `TestOpenCodePlugin_JSRuntime`.
+- O braço `arm43_wscope_patch_n5_stripped` procura `.claude\settings.json` no **texto cru** da linha JSON capturada.
+- No JSON a barra invertida vem escapada (`\\`), então a busca falha.
+- O produto está certo: deny, rc≠0, 2 linhas capturadas. O defeito é da asserção.
+
+**Files affected:** `internal/opencodeplugin/opencodeplugin_jsruntime_test.go`
+
+**Actions:**
+1. Fazer o parse JSON da linha capturada e comparar `filepath.ToSlash(tool_input.file_path)` por sufixo
+   `/.claude/settings.json`.
+2. Varrer os demais braços (34–66) que comparam caminho no texto cru da captura e aplicar a mesma correção.
+3. Não mudar o produto.
+
+**Acceptance criteria:**
+- [ ] nenhum braço compara caminho com `filepath.Separator` no texto JSON cru
+- [ ] `go test ./internal/opencodeplugin/` verde no macOS
+- [ ] `windows-full-suites` verde no PR
 
 **Wave gates:**
 ```bash
 go build ./...
 ./bin/trackfw validate
+go test ./internal/opencodeplugin/
 ```
