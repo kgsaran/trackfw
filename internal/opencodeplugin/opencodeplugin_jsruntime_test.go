@@ -1520,9 +1520,18 @@ func TestOpenCodePlugin_JSRuntime(t *testing.T) {
 			t.Fatalf("arm43: N5 not proved — expected 2 captured calls (raw pass, stripped deny), got %d: %s", len(lines43), raw43)
 		}
 		// line 1 must name the stripped path (.claude/settings.json), not the raw one.
-		if !strings.Contains(lines43[1], ".claude"+string(filepath.Separator)+"settings.json") &&
-			!strings.Contains(lines43[1], ".claude/settings.json") {
-			t.Errorf("arm43: line 1 should reference .claude/settings.json (stripped), got %q", lines43[1])
+		// Parse the JSON to extract tool_input.file_path — raw JSON text has escaped
+		// backslashes on Windows (`\\`), so strings.Contains on the raw line fails.
+		var payload43 struct {
+			ToolInput struct {
+				FilePath string `json:"file_path"`
+			} `json:"tool_input"`
+		}
+		if err := json.Unmarshal([]byte(lines43[1]), &payload43); err != nil {
+			t.Fatalf("arm43: unmarshal line 1: %v\nline=%q", err, lines43[1])
+		}
+		if !strings.HasSuffix(filepath.ToSlash(payload43.ToolInput.FilePath), "/.claude/settings.json") {
+			t.Errorf("arm43: line 1 tool_input.file_path should end in /.claude/settings.json (stripped), got %q", payload43.ToolInput.FilePath)
 		}
 	})
 

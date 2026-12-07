@@ -413,8 +413,8 @@ go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
 3. Não mudar o produto.
 
 **Acceptance criteria:**
-- [ ] nenhum braço compara caminho com `filepath.Separator` no texto JSON cru
-- [ ] `go test ./internal/opencodeplugin/` verde no macOS
+- [x] nenhum braço compara caminho com `filepath.Separator` no texto JSON cru (só o arm43 fazia isso; o arm53 e o arm55 já decodificavam o JSON)
+- [x] `go test ./internal/opencodeplugin/` verde no macOS. Prova de que a asserção morde: com o sufixo `/.claude/OUTRO.json`, o arm43 reprova
 - [ ] `windows-full-suites` verde no PR
 
 **Wave gates:**
