@@ -392,13 +392,13 @@ go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
 > Dependencies: Wave 2 completa, achados corrigidos ou declarados.
 
 ### ML-3A — `make quality` e CI (zeus)
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Acceptance criteria:**
 - [x] `make quality` rc=0 com a máquina ociosa, lendo o log inteiro (3304 linhas; falsify 365 OK / 0 FAIL)
-- [ ] CI verde no PR, inclusive `windows-full-suites`
+- [x] CI verde no PR, inclusive `windows-full-suites`. PR #713: 24/24 em `589d08bc`. A 1ª rodada reprovou no arm43, corrigido no ML-3B
 
 ### ML-3B — Corretivo: asserção do arm43 no Windows (apolo-tf)
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Origem:** PR #713, run 47936688933, `windows-full-suites`, que acusou falha nova `TestOpenCodePlugin_JSRuntime`.
 - O braço `arm43_wscope_patch_n5_stripped` procura `.claude\settings.json` no **texto cru** da linha JSON capturada.
 - No JSON a barra invertida vem escapada (`\\`), então a busca falha.
@@ -415,7 +415,7 @@ go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
 **Acceptance criteria:**
 - [x] nenhum braço compara caminho com `filepath.Separator` no texto JSON cru (só o arm43 fazia isso; o arm53 e o arm55 já decodificavam o JSON)
 - [x] `go test ./internal/opencodeplugin/` verde no macOS. Prova de que a asserção morde: com o sufixo `/.claude/OUTRO.json`, o arm43 reprova
-- [ ] `windows-full-suites` verde no PR
+- [x] `windows-full-suites` verde no PR (`589d08bc`)
 
 **Wave gates:**
 ```bash
