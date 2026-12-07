@@ -393,6 +393,9 @@ go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
 
 ### ML-3A — `make quality` e CI (zeus)
 **Status:** ✅ Done
+**Files affected:**
+- `vault/notes/generators-merge-de-hook-so-anexa-no-primeiro-envelope-2026-12-07.md` (novo) e `vault/notes/index.md`;
+- `docs/agents-working-context/20261207T230000Z-zeus-fim-write-scope-multiedit-opencode.md` (novo).
 **Acceptance criteria:**
 - [x] `make quality` rc=0 com a máquina ociosa, lendo o log inteiro (3304 linhas; falsify 365 OK / 0 FAIL)
 - [x] CI verde no PR, inclusive `windows-full-suites`. PR #713: 24/24 em `589d08bc`. A 1ª rodada reprovou no arm43, corrigido no ML-3B
