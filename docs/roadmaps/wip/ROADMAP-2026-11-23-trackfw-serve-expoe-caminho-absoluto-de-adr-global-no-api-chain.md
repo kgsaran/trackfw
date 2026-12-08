@@ -23,11 +23,11 @@ isolado.
 - **Issues abertas:** a varredura de 2026-12-08 não achou nenhuma.
 
 ## Acceptance Criteria
-- [ ] nenhuma resposta de `/api/*` do `trackfw serve` contém caminho absoluto do home, com braço e contra-braço medidos
+- [x] nenhuma resposta de `/api/*` do `trackfw serve` contém caminho absoluto do home, com braço e contra-braço medidos
       com canário
-- [ ] o painel de cadeia continua resolvendo os vínculos entre ADR, REQ e roadmap, inclusive para ADR global
-- [ ] varredura dos demais endpoints e saídas do `serve` pelo mesmo mecanismo, com a lista fechada
-- [ ] `make quality` rc=0 e CI verde
+- [x] o painel de cadeia continua resolvendo os vínculos entre ADR, REQ e roadmap, inclusive para ADR global
+- [x] varredura dos demais endpoints e saídas do `serve` pelo mesmo mecanismo, com a lista fechada
+- [x] `make quality` rc=0 e CI verde
 
 ## Status Legend
 ⬜ Pending · 🔄 In progress · ✅ Done · ❌ Blocked
@@ -311,4 +311,20 @@ go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
 ```
 
 ## Wave 3 — Gate final
-> Dependencies: Wave 2, com achados corrigidos ou declarados. `make quality` com a máquina ociosa e CI verde.
+> Dependencies: Wave 2, com achados corrigidos ou declarados.
+
+### ML-3A — `make quality` e CI (zeus)
+**Status:** ✅ Done
+**Files affected:**
+- `vault/notes/serve-home-tem-duas-fontes-e-adr-dir-no-home-exige-filtro-de-alvo-2026-12-08.md` (novo) e `vault/notes/index.md`;
+- `docs/agents-working-context/20261208T220000Z-zeus-fim-serve-home-e-outra-origem.md` (novo).
+
+**Acceptance criteria:**
+- [x] `make quality` rc=0 com a máquina ociosa, lendo o log inteiro (3304 linhas; falsify 365 OK / 0 FAIL)
+- [x] CI verde no PR #717, inclusive `windows-full-suites` (24/24)
+
+**Wave gates:**
+```bash
+go build ./...
+./bin/trackfw validate
+```
