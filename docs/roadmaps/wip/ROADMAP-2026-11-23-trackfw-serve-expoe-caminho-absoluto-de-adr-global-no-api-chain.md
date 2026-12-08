@@ -191,10 +191,10 @@ go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
 > despacho, porque as mutações do ML-2B alteram a árvore.
 
 ### ML-2A — Red team (hades-tf)
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Files affected:** `docs/seguranca/2026-12-08-red-team-serve-caminho-e-origem.md` (novo)
 **Acceptance criteria:**
-- [ ] tentativas de contorno medidas no binário fixado, com rc por tentativa:
+- [x] tentativas de contorno medidas no binário fixado, com rc por tentativa:
   - `Host`: grafias (caixa, ponto final `localhost.`, IPv6 com zona `%`, `0x7f.1`, decimal `2130706433`, vazio, sem
     porta, porta diferente, `localhost.evil.example`, `evil.example` com `X-Forwarded-Host`, absolute-form
     `GET http://evil/ HTTP/1.1`);
@@ -203,25 +203,84 @@ go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
     de diretório no meio do caminho, ADR global que é symlink para um ADR legítimo de outro `adr_dir`;
   - id: home com barra final, home como symlink, `adr_dir` igual ao próprio home (`~`), home vazio no ambiente;
   - colisão entre o id `~/...` e um caminho local de projeto que comece com `~`.
-- [ ] todo achado tem severidade e correção proposta, ou é residual declarado com o motivo
+- [x] todo achado tem severidade e correção proposta, ou é residual declarado com o motivo
+
+**Auditoria (zeus):** aprovado com ressalvas, com mais de 35 vetores e D1 a D4 íntegras.
+- **M-05 (MÉDIO):** com `adr_dirs: [~]`, um `ADR-x.md` no home que seja symlink para `~/.ssh/id_rsa` passa, porque a
+  contenção usa o próprio home como raiz. O Hades propôs residual. Recusei: o defeito é conhecido, a correção é barata
+  e entra no ML-2C (o alvo resolvido também precisa ser `ADR-*.md` regular).
 
 ### ML-2B — Revisão de qualidade (hefesto-tf)
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Files affected:** `docs/qualidade/2026-12-08-revisao-serve-caminho-e-origem.md` (novo)
 **Acceptance criteria:**
-- [ ] cada teste novo do ML-1A e do ML-1B confrontado com a frase de reconciliação do relatório, inclusive
+- [x] cada teste novo do ML-1A e do ML-1B confrontado com a frase de reconciliação do relatório, inclusive
       `TestChainHandler_GlobalADR_BiteArm_NilHomesDoNotCompress`, que a auditoria marcou como suspeito de ser decorativo
-- [ ] mutação manual dos pontos de decisão, revertida no fim; cada uma reprova ao menos um teste:
+- [x] mutação manual dos pontos de decisão, revertida no fim; cada uma reprova ao menos um teste:
   - tirar o `hostGuard`;
   - aceitar prefixo de host;
   - tirar a compressão em `edges[].to`;
   - tirar a contenção `EvalSymlinks`;
   - aceitar arquivo não enumerado no ramo `~/`
 
+**Auditoria (zeus):** aprovado com achados. As 5 mutações obrigatórias morreram. Duas extras sobreviveram:
+- M2b: `HasPrefix("localhost")`;
+- M7: `From` sem compressão.
+
+O F6 foi conferido no código. `ExpandPath` usa `homedir.Dir()`, que lê o `HOME` primeiro no Windows. `productionHomes`
+usa `os.UserHomeDir()`, que lê o `USERPROFILE`. A causa é a mesma desta REQ e entra no ML-2C.
+
+### ML-2C — Corretivo da Wave 2 (apolo-tf)
+**Status:** 🔄 In progress
+**Origem:** M-05 do ML-2A; F1 a F12 do ML-2B.
+**Files affected:**
+- `internal/serve/fileid.go` e `internal/serve/api_file.go`;
+- `internal/serve/api_chain_test.go`, `internal/serve/api_file_test.go`, `internal/serve/fileid_test.go` e
+  `internal/serve/serve_host_test.go`;
+- `internal/serve/api_chain.go`, só se o F10 pedir.
+
+**Actions:**
+1. **F6:** `productionHomes` também inclui `homedir.Dir()`, o mesmo de `config.ExpandPath`, com a forma `EvalSymlinks`,
+   sem repetição. Teste com `HOME != USERPROFILE`, a mesma divergência do Git Bash no Windows. Se o `homedir` usar
+   cache, use `homedir.Reset()` ou `DisableCache` no teste e explique.
+2. **M-05:** no ramo `~/`, o alvo resolvido por `EvalSymlinks` precisa ser um arquivo regular cujo basename casa
+   `ADR-*.md`, além da contenção atual. Teste com `adr_dirs: [~]` e `ADR-escape.md` apontando para `~/.ssh/id_rsa`,
+   que deve dar 404. Contra-braço: um symlink `ADR-a.md` apontando para `ADR-b.md`, no mesmo dir, dá 200.
+3. **F1:** remover `TestChainHandler_GlobalADR_BiteArm_NilHomesDoNotCompress` ou trocar por uma mordida no handler.
+4. **F2:** o `EdgeStillResolvesWithPortableReference` fica independente de `TMPDIR` dentro de `HOME`, com um home falso
+   fora do projeto.
+5. **F3/F7-M7:** a fixture do canário ganha um vínculo saindo do ADR global, para o `edges[].from` do nó global ser
+   afirmado.
+6. **F4:** o traversal discrimina: um `ADR-secret.md` canário fora do `adr_dir` global, buscado com
+   `~/canary-adrs/../ADR-secret.md`, dá 404 sem o canário no corpo.
+7. **F5:** `localhost.evil.example:4080` entra como `Host` bloqueado.
+8. **F7:** braço de mordida do teste de CORS: com o cabeçalho reposto, ele reprova. Medir e reverter.
+9. **F8 a F12:**
+   - `setFakeHome` vira um helper único;
+   - nome da função de id: `fileIDForClient` ou equivalente;
+   - a ordem de composição do `nodeID` e do `edges[].to` fica consistente;
+   - teste para o ramo `!filepath.IsAbs`;
+   - um caso da tabela com diferença de caixa, ou o comentário corrigido.
+
+**Proibido:** fora de `internal/serve/`; `static/`; `docs/`, `.claude/` e `vault/`; escrita git; `make quality` e
+`go test ./...`.
+
+**Acceptance criteria:**
+- [ ] a mutação M2b (`HasPrefix("localhost")`) e a M7 (`From` sem compressão) passam a reprovar algum teste (medido e
+      revertido)
+- [ ] M-05 dá 404 e o contra-braço dá 200
+- [ ] o teste do F6 reprova sem `homedir.Dir()` em `productionHomes` (medido e revertido)
+- [ ] `HOME=<x> TMPDIR=<x>/tmp go test ./internal/serve/` verde
+- [ ] todo teste novo declara no relatório, em uma frase, a conclusão que afirma
+
 **Wave gates:**
 ```bash
 test -f docs/seguranca/2026-12-08-red-team-serve-caminho-e-origem.md
 test -f docs/qualidade/2026-12-08-revisao-serve-caminho-e-origem.md
+go build ./...
+go vet ./...
+go test ./internal/serve/ ./internal/commands/
+go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
 ```
 
 ## Wave 3 — Gate final
