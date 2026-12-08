@@ -3,7 +3,7 @@ status: Open
 date: 2026-11-23
 author: "zeus-tf (aberta a pedido do KG em 2026-11-23)"
 adr: ""
-roadmap: "docs/roadmaps/backlog/ROADMAP-2026-11-23-trackfw-serve-expoe-caminho-absoluto-de-adr-global-no-api-chain.md"
+roadmap: "docs/roadmaps/wip/ROADMAP-2026-11-23-trackfw-serve-expoe-caminho-absoluto-de-adr-global-no-api-chain.md"
 ---
 
 # REQ: trackfw serve expõe caminho absoluto de ADR global no /api/chain
@@ -42,4 +42,4 @@ ADR:
 
 ## Linked Roadmap
 <!-- Reference the roadmap that implements this requirement -->
-Roadmap: docs/roadmaps/backlog/ROADMAP-2026-11-23-trackfw-serve-expoe-caminho-absoluto-de-adr-global-no-api-chain.md
+Roadmap: docs/roadmaps/wip/ROADMAP-2026-11-23-trackfw-serve-expoe-caminho-absoluto-de-adr-global-no-api-chain.md
