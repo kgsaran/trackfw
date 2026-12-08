@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/kgsaran/trackfw/internal/config"
+	"github.com/kgsaran/trackfw/internal/validator"
 )
 
 // fileHandler handles GET /api/file?path=<relative-path>.
@@ -30,6 +31,14 @@ func fileHandler(w http.ResponseWriter, r *http.Request, cfg config.ProjectConfi
 	rawPath := r.URL.Query().Get("path")
 	if rawPath == "" {
 		http.Error(w, "missing path parameter", http.StatusBadRequest)
+		return
+	}
+
+	// D2 (ADR-2026-12-08): paths beginning with ~/ identify global ADR files whose
+	// ids were compressed by chainFileID.  They are served by a dedicated branch that
+	// enumerates WalkADRFilePaths per-request, never via buildAllowedDirs.
+	if strings.HasPrefix(rawPath, "~/") {
+		serveGlobalADR(w, rawPath, cfg)
 		return
 	}
 
@@ -139,4 +148,65 @@ func filePathAllowed(absPath string, allowedDirs []string) bool {
 		}
 	}
 	return false
+}
+
+// serveGlobalADR handles requests for ADR files whose compressed id begins with "~/".
+//
+// D2 (ADR-2026-12-08) contract:
+//  1. Global ADR dirs are NOT added to buildAllowedDirs.
+//  2. For each request, WalkADRFilePaths is called for every absolute adr_dir to build
+//     a {id → lexicalPath} map using the same chainFileID that chainHandler uses.
+//  3. The incoming tildeID must match a key in the map exactly (no Clean, no Join).
+//  4. EvalSymlinks(lexicalPath) must be physically contained in EvalSymlinks(adrDir).
+//     This rejects symlinks pointing outside the adr dir (e.g. ADR-x.md → ~/.ssh/id_rsa).
+//  5. All failure paths return 404 "not found" to avoid leaking filesystem structure.
+//
+// No global state or caching: the map is derived per-request to avoid data races and
+// stale state when files change between requests.
+func serveGlobalADR(w http.ResponseWriter, tildeID string, cfg config.ProjectConfig) {
+	homes := productionHomes()
+
+	for _, adrDir := range cfg.ADRDirs {
+		if !filepath.IsAbs(adrDir) {
+			continue // local (relative) dir — handled by the normal fileHandler path
+		}
+
+		for _, lexPath := range validator.WalkADRFilePaths(adrDir) {
+			id := chainFileID(normalizeRefSeparator(lexPath), homes)
+			if id != tildeID {
+				continue
+			}
+
+			// Match found.  Apply physical containment: EvalSymlinks(lexPath) must be
+			// under EvalSymlinks(adrDir).  This defeats symlink-escape attacks such as
+			// ADR-escape.md → ~/.ssh/id_rsa placed inside the global adr dir.
+			realRoot, err := filepath.EvalSymlinks(adrDir)
+			if err != nil {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			realPath, err := filepath.EvalSymlinks(lexPath)
+			if err != nil {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+			if !filePathAllowed(realPath, []string{realRoot}) {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+
+			data, err := os.ReadFile(realPath)
+			if err != nil {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			_, _ = w.Write(data)
+			return
+		}
+	}
+
+	// No matching entry found in any global adr dir.
+	http.Error(w, "not found", http.StatusNotFound)
 }

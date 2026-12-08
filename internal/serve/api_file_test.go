@@ -5,6 +5,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -218,3 +219,166 @@ func TestFileHandler_SymlinkInsideRoot(t *testing.T) {
 	}
 }
 
+
+// ─── Global ADR handler tests: D2 (ADR-2026-12-08) ────────────────────────────
+
+// buildCfgWithGlobalADR returns a ProjectConfig with one relative (local) adr dir
+// and one absolute (global) adr dir under homeDir.
+func buildCfgWithGlobalADR(base, homeDir string) config.ProjectConfig {
+	return config.ProjectConfig{
+		ADRDirs: []string{
+			filepath.Join(base, "docs", "adr"),   // local
+			filepath.Join(homeDir, "canary-adrs"), // global (absolute)
+		},
+		REQDir:     filepath.Join(base, "docs", "req"),
+		RoadmapDir: filepath.Join(base, "roadmaps"),
+	}
+}
+
+// TestFileHandler_GlobalADR_TildePathServed — /api/file?path=~/canary-adrs/ADR-X.md
+// returns 200 with the file content when the file exists in a global adr dir.
+//
+// Conclusion: D2 (ADR-2026-12-08) — the global ADR branch enumerates WalkADRFilePaths
+// per-request and serves the file when the tilde id matches.
+func TestFileHandler_GlobalADR_TildePathServed(t *testing.T) {
+	base := t.TempDir()
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", homeDir)
+	}
+
+	globalADRDir := filepath.Join(homeDir, "canary-adrs")
+	if err := os.MkdirAll(globalADRDir, 0755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	wantContent := "# ADR Global Canary\nContent.\n"
+	if err := os.WriteFile(filepath.Join(globalADRDir, "ADR-global-canary.md"), []byte(wantContent), 0644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	cfg := buildCfgWithGlobalADR(base, homeDir)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/file?path=~/canary-adrs/ADR-global-canary.md", nil)
+	rec := httptest.NewRecorder()
+	chdir(t, base)
+	fileHandler(rec, req, cfg)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("expected 200, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Body.String(); got != wantContent {
+		t.Errorf("content mismatch: got %q, want %q", got, wantContent)
+	}
+}
+
+// TestFileHandler_GlobalADR_NonADRFilename404 — ~/canary-adrs/notes.txt exists on disk
+// but is NOT an ADR-*.md file, so WalkADRFilePaths does not enumerate it → 404.
+//
+// Conclusion: D2 (ADR-2026-12-08) — only files enumerated by WalkADRFilePaths (ADR-*.md)
+// can be served from a global adr dir; arbitrary files are rejected with 404.
+func TestFileHandler_GlobalADR_NonADRFilename404(t *testing.T) {
+	base := t.TempDir()
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", homeDir)
+	}
+
+	globalADRDir := filepath.Join(homeDir, "canary-adrs")
+	if err := os.MkdirAll(globalADRDir, 0755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+	// notes.txt exists, but is not an ADR-*.md file — must NOT be served.
+	if err := os.WriteFile(filepath.Join(globalADRDir, "notes.txt"), []byte("secret"), 0644); err != nil {
+		t.Fatalf("WriteFile: %v", err)
+	}
+
+	cfg := buildCfgWithGlobalADR(base, homeDir)
+	req := httptest.NewRequest(http.MethodGet, "/api/file?path=~/canary-adrs/notes.txt", nil)
+	rec := httptest.NewRecorder()
+	chdir(t, base)
+	fileHandler(rec, req, cfg)
+
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestFileHandler_GlobalADR_TildeTraversal404 — ~/../../etc/passwd-like path → 404.
+// The request begins with ~/ so it enters serveGlobalADR, which only matches exact
+// ids built by WalkADRFilePaths; a traversal path never appears in that map.
+//
+// Conclusion: D2 (ADR-2026-12-08) — the per-request enumeration approach inherently
+// rejects path traversal: only paths that chainFileID produces from actual file paths
+// can match.
+func TestFileHandler_GlobalADR_TildeTraversal404(t *testing.T) {
+	base := t.TempDir()
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", homeDir)
+	}
+
+	globalADRDir := filepath.Join(homeDir, "canary-adrs")
+	if err := os.MkdirAll(globalADRDir, 0755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+
+	cfg := buildCfgWithGlobalADR(base, homeDir)
+	req := httptest.NewRequest(http.MethodGet, "/api/file?path=~/../etc/passwd", nil)
+	rec := httptest.NewRecorder()
+	chdir(t, base)
+	fileHandler(rec, req, cfg)
+
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestFileHandler_GlobalADR_SymlinkOutsideADRDir404 — ADR-link.md symlink inside
+// the global adr dir pointing to a file OUTSIDE the dir → 404.
+//
+// Conclusion: D2 (ADR-2026-12-08) — EvalSymlinks containment check rejects symlinks
+// whose physical target lies outside EvalSymlinks(adrDir), even if their name passes
+// the ADR-*.md filter.
+func TestFileHandler_GlobalADR_SymlinkOutsideADRDir404(t *testing.T) {
+	base := t.TempDir()
+	homeDir := t.TempDir()
+	t.Setenv("HOME", homeDir)
+	if runtime.GOOS == "windows" {
+		t.Setenv("USERPROFILE", homeDir)
+	}
+
+	globalADRDir := filepath.Join(homeDir, "canary-adrs")
+	if err := os.MkdirAll(globalADRDir, 0755); err != nil {
+		t.Fatalf("MkdirAll: %v", err)
+	}
+
+	// Target file OUTSIDE the global adr dir
+	outsideDir := t.TempDir()
+	outsideFile := filepath.Join(outsideDir, "secret.txt")
+	if err := os.WriteFile(outsideFile, []byte("SECRET_CONTENT"), 0644); err != nil {
+		t.Fatalf("WriteFile secret: %v", err)
+	}
+
+	// Symlink inside global adr dir pointing outside — ADR-*.md name passes WalkADRFilePaths
+	// but EvalSymlinks containment must block it.
+	linkPath := filepath.Join(globalADRDir, "ADR-link.md")
+	if !symlinkOrSkip(t, outsideFile, linkPath) {
+		return // symlink privilege not available — skip
+	}
+
+	cfg := buildCfgWithGlobalADR(base, homeDir)
+	req := httptest.NewRequest(http.MethodGet, "/api/file?path=~/canary-adrs/ADR-link.md", nil)
+	rec := httptest.NewRecorder()
+	chdir(t, base)
+	fileHandler(rec, req, cfg)
+
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), "SECRET_CONTENT") {
+		t.Error("body must not contain secret content")
+	}
+}

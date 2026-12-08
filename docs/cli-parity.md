@@ -8143,6 +8143,31 @@ código passaria mesmo com o bind efetivo quebrado.
 **Origem:** `serve` escutava em todas as interfaces sem autenticação no Go e no Python;
 `/api/chain` devolvia a cadeia de governança inteira para qualquer dispositivo da rede.
 
+### Outra origem e caminho do home (REQ-2026-11-23, ADR-2026-12-08)
+
+<!-- trackfw-contract: gate=internal/serve/serve_host_test.go -->
+
+- **Sem CORS:** nenhuma resposta tem `Access-Control-Allow-Origin`. O painel só usa `fetch` relativo, de mesma
+  origem.
+- **`Host` validado em toda requisição** (`hostGuard`), inclusive `/` e `/static/`:
+  - aceitos: literal IP, `localhost` ou o valor de `--host`, sem diferenciar caixa;
+  - qualquer outro nome recebe 403 com o corpo fixo `forbidden host`;
+  - isso fecha o DNS rebinding;
+  - quem acessa por um apelido de DNS precisa passá-lo em `--host`.
+- **ADR global (`adr_dirs` com `~/...`):** no `/api/chain`, `nodes[].id`, `edges[].from` e `edges[].to` saem como
+  `~/...` e nunca com o home absoluto. A comparação usa as duas formas do home: a léxica e a com `EvalSymlinks`.
+- **Drawer do ADR global:** o `/api/file?path=~/...` só serve um id enumerado por `WalkADRFilePaths` no momento da
+  requisição.
+  - O alvo real precisa ficar contido no `adr_dir`. Um symlink que sai dele, um arquivo que não é `ADR-*.md` e um
+    `../` recebem 404.
+  - Os diretórios globais não entram em `buildAllowedDirs`.
+- **Residual:** um `adr_dir` absoluto fora do home (ex.: `/opt/...`) mantém o caminho absoluto.
+- **Gates:**
+  - `internal/serve/serve_host_test.go`;
+  - `TestChainHandler_GlobalADR_*` em `internal/serve/api_chain_test.go`;
+  - `TestFileHandler_GlobalADR_*` em `internal/serve/api_file_test.go`;
+  - `internal/serve/fileid_test.go`.
+
 ### Roadmap malformado no board (REQ #476, ML-3A/ML-4A)
 
 <!-- trackfw-contract: gate=internal/serve/api_board_test.go -->

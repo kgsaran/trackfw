@@ -130,13 +130,14 @@ grep -q "Residual" docs/seguranca/2026-12-08-wave0-serve-caminho-absoluto.md
 - Teste de mordida relatado pelo executor: sem o guard, os 7 subtestes reprovam.
 
 ### ML-1B — id de ADR global com `~` e drawer seguro (apolo-tf)
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Dependencies:** ML-1A auditado.
 **Decisão:** ADR-2026-12-08, D1 e D2.
 **Files affected:**
 - `internal/serve/api_chain.go` e `internal/serve/api_file.go`;
 - um arquivo novo para a função de id compartilhada, se for mais claro: `internal/serve/fileid.go`;
-- testes em `internal/serve/api_chain_test.go`, `internal/serve/api_file_test.go` e `internal/serve/fileid_test.go`.
+- testes em `internal/serve/api_chain_test.go`, `internal/serve/api_file_test.go` e `internal/serve/fileid_test.go`;
+- `docs/cli-parity.md`: seção "Outra origem e caminho do home" (zeus).
 
 **Actions:**
 1. A função de id recebe o caminho léxico do `WalkDir` e o home, nas duas formas: `UserHomeDir` e `EvalSymlinks`.
@@ -154,15 +155,27 @@ grep -q "Residual" docs/seguranca/2026-12-08-wave0-serve-caminho-absoluto.md
    - Os diretórios globais não entram em `buildAllowedDirs`.
 
 **Acceptance criteria:**
-- [ ] canário com `HOME` em `t.TempDir()`: nenhum campo `id`, `from` ou `to` do `/api/chain` contém o home, nas duas
+- [x] canário com `HOME` em `t.TempDir()`: nenhum campo `id`, `from` ou `to` do `/api/chain` contém o home, nas duas
       formas. A verificação decodifica o JSON e não faz grep no texto cru
-- [ ] contra-braço: o ADR global aparece como `~/...`, e a aresta REQ→ADR global existe, tanto com o vínculo escrito com
+- [x] contra-braço: o ADR global aparece como `~/...`, e a aresta REQ→ADR global existe, tanto com o vínculo escrito com
       `~` quanto com o caminho absoluto
-- [ ] `/api/file?path=~/<id enumerado>` → 200 com o conteúdo
-- [ ] `/api/file?path=~/<arquivo não ADR do mesmo dir>` → 404
-- [ ] `/api/file?path=~/<ADR-x.md symlink para fora>` → 404, quando o sistema permitir symlink
-- [ ] braço de mordida: sem a compressão, o canário reprova (medido e revertido)
-- [ ] todo teste novo declara no relatório, em uma frase, a conclusão que afirma
+- [x] `/api/file?path=~/<id enumerado>` → 200 com o conteúdo
+- [x] `/api/file?path=~/<arquivo não ADR do mesmo dir>` → 404
+- [x] `/api/file?path=~/<ADR-x.md symlink para fora>` → 404, quando o sistema permitir symlink
+- [x] braço de mordida: sem a compressão, o canário reprova (medido e revertido)
+- [x] todo teste novo declara no relatório, em uma frase, a conclusão que afirma
+
+**Auditoria (zeus):**
+- **Sonda A/B,** com o mesmo canário (`HOME` isolado, `adr_dirs` com `~/canary-adrs`, REQs com vínculo `~` e
+  absoluto), rodada no binário da `origin/main` e no da branch:
+  - **main:** 3 campos vazam o home. O vínculo escrito com `~` aponta para um id que não existe, então a aresta se
+    perde. O `/api/file` do ADR global responde 403.
+  - **branch:** 0 vazamentos. O id é `~/canary-adrs/...`, e as duas arestas casam o nó. O `/api/file` do ADR responde
+    200 com o conteúdo; `notes.txt`, o symlink para `/etc/hosts` e `~/../etc/hosts` respondem 404.
+- Essa sonda é a prova de mordida do canário. O teste `TestChainHandler_GlobalADR_BiteArm_NilHomesDoNotCompress` não
+  morde o handler, só chama a função com `homes=nil`. Encaminhado à revisão de qualidade (ML-2B).
+- Executor declarou: `check-ref-separator-portability.sh`, `check-adr-enumeration-single-point.sh` e
+  `check-serve-api-file-security.sh` rc=0.
 
 **Wave gates:**
 ```bash
