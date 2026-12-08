@@ -16,17 +16,17 @@ import (
 
 // boardItem represents a single roadmap entry on the kanban board.
 type boardItem struct {
-	File           string `json:"file"`
-	Title          string `json:"title"`
-	State          string `json:"state"`
-	Agent          string `json:"agent"`
-	Path           string `json:"path"`
-	MLTotal        int    `json:"ml_total"`
-	MLDone         int    `json:"ml_done"`
-	ActiveML       string `json:"active_ml"`
-	NextML         string `json:"next_ml"`
-	MalformedWaves       int `json:"malformed_waves,omitempty"`
-	UnterminatedFenceLine int `json:"unterminated_fence_line,omitempty"`
+	File                  string `json:"file"`
+	Title                 string `json:"title"`
+	State                 string `json:"state"`
+	Agent                 string `json:"agent"`
+	Path                  string `json:"path"`
+	MLTotal               int    `json:"ml_total"`
+	MLDone                int    `json:"ml_done"`
+	ActiveML              string `json:"active_ml"`
+	NextML                string `json:"next_ml"`
+	MalformedWaves        int    `json:"malformed_waves,omitempty"`
+	UnterminatedFenceLine int    `json:"unterminated_fence_line,omitempty"`
 }
 
 // boardResponse is the JSON shape returned by GET /api/board.
@@ -262,4 +262,3 @@ func extractTitle(path, filename string) string {
 	}
 	return strings.TrimSuffix(filename, ".md")
 }
-

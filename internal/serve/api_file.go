@@ -35,7 +35,7 @@ func fileHandler(w http.ResponseWriter, r *http.Request, cfg config.ProjectConfi
 	}
 
 	// D2 (ADR-2026-12-08): paths beginning with ~/ identify global ADR files whose
-	// ids were compressed by chainFileID.  They are served by a dedicated branch that
+	// ids were compressed by clientFileID.  They are served by a dedicated branch that
 	// enumerates WalkADRFilePaths per-request, never via buildAllowedDirs.
 	if strings.HasPrefix(rawPath, "~/") {
 		serveGlobalADR(w, rawPath, cfg)
@@ -150,16 +150,27 @@ func filePathAllowed(absPath string, allowedDirs []string) bool {
 	return false
 }
 
+// isADRBasename reports whether name is a valid ADR filename: it must have the
+// "ADR-" prefix (case-insensitive) and a ".md" suffix.  This mirrors the
+// predicate used by validator.isADRFileName (not exported); if that predicate
+// changes, this copy must be updated.
+func isADRBasename(name string) bool {
+	return strings.HasPrefix(strings.ToUpper(name), "ADR-") && strings.HasSuffix(name, ".md")
+}
+
 // serveGlobalADR handles requests for ADR files whose compressed id begins with "~/".
 //
 // D2 (ADR-2026-12-08) contract:
 //  1. Global ADR dirs are NOT added to buildAllowedDirs.
 //  2. For each request, WalkADRFilePaths is called for every absolute adr_dir to build
-//     a {id → lexicalPath} map using the same chainFileID that chainHandler uses.
+//     a {id → lexicalPath} map using the same clientFileID that chainHandler uses.
 //  3. The incoming tildeID must match a key in the map exactly (no Clean, no Join).
 //  4. EvalSymlinks(lexicalPath) must be physically contained in EvalSymlinks(adrDir).
 //     This rejects symlinks pointing outside the adr dir (e.g. ADR-x.md → ~/.ssh/id_rsa).
-//  5. All failure paths return 404 "not found" to avoid leaking filesystem structure.
+//  5. M-05 defence: the resolved (real) path must be a regular file whose basename
+//     passes isADRBasename.  This prevents serving a symlink like ADR-escape.md → .ssh/id_rsa
+//     when adr_dirs = [~] (home as root), where the intra-home target passes containment.
+//  6. All failure paths return 404 "not found" to avoid leaking filesystem structure.
 //
 // No global state or caching: the map is derived per-request to avoid data races and
 // stale state when files change between requests.
@@ -172,7 +183,7 @@ func serveGlobalADR(w http.ResponseWriter, tildeID string, cfg config.ProjectCon
 		}
 
 		for _, lexPath := range validator.WalkADRFilePaths(adrDir) {
-			id := chainFileID(normalizeRefSeparator(lexPath), homes)
+			id := clientFileID(normalizeRefSeparator(lexPath), homes)
 			if id != tildeID {
 				continue
 			}
@@ -191,6 +202,16 @@ func serveGlobalADR(w http.ResponseWriter, tildeID string, cfg config.ProjectCon
 				return
 			}
 			if !filePathAllowed(realPath, []string{realRoot}) {
+				http.Error(w, "not found", http.StatusNotFound)
+				return
+			}
+
+			// M-05 defence: the resolved target must be a regular file whose
+			// basename is a valid ADR filename.  This prevents intra-root symlinks
+			// (e.g. ADR-escape.md → .ssh/id_rsa when adr_dirs = [~]) from being
+			// served by exploiting the containment root being the home directory.
+			fi, err := os.Stat(realPath)
+			if err != nil || !fi.Mode().IsRegular() || !isADRBasename(filepath.Base(realPath)) {
 				http.Error(w, "not found", http.StatusNotFound)
 				return
 			}

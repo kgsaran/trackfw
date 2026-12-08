@@ -5,9 +5,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+
+	"github.com/kgsaran/trackfw/internal/homedir"
 )
 
-// chainFileID compresses a lexical path into a form safe for JSON emission.
+// clientFileID compresses a lexical path into a form safe for JSON emission and
+// for client-facing id fields (/api/chain nodes/edges and /api/file tilde ids).
 //
 // If the path, converted to forward-slash form, has a home directory as a prefix,
 // that prefix is replaced with "~".  The compressed form is "~/relative/to/home".
@@ -20,7 +23,7 @@ import (
 //   - "/home/ab" does NOT compress "/home/abc/x" — the separator is required.
 //   - On Windows, comparison uses strings.EqualFold on the ToSlash forms.
 //   - NEVER calls EvalSymlinks on lexicalPath — the path must remain lexical.
-func chainFileID(lexicalPath string, homes []string) string {
+func clientFileID(lexicalPath string, homes []string) string {
 	p := filepath.ToSlash(lexicalPath)
 	for _, h := range homes {
 		if h == "" {
@@ -59,20 +62,57 @@ func chainFileID(lexicalPath string, homes []string) string {
 	return lexicalPath
 }
 
-// productionHomes returns the home directory in up to two forms: os.UserHomeDir()
-// and filepath.EvalSymlinks(os.UserHomeDir()).  On macOS, t.TempDir() returns
-// /var/... which EvalSymlinks resolves to /private/var/...; comparing against
-// only one form would miss paths created via the unresolved symlink.
+// osUserHomeDir is a seam for testing on macOS/Linux, where both homedir.Dir()
+// and os.UserHomeDir() read $HOME and therefore always agree.  Tests can
+// override this variable to simulate the Windows divergence (HOME ≠ USERPROFILE).
 //
-// Called per-request, never cached, so t.Setenv("HOME", ...) takes effect in tests.
+// In production this is always os.UserHomeDir and must not be changed.
+var osUserHomeDir = os.UserHomeDir
+
+// productionHomes returns the home directory in up to four forms, deduped:
+//
+//  1. homedir.Dir() — reads $HOME first, then os.UserHomeDir(); matches what
+//     config.ExpandPath uses, so ~/... paths written by the user resolve correctly.
+//  2. EvalSymlinks(homedir.Dir()) — macOS /var vs /private/var disambiguation.
+//  3. osUserHomeDir() — on Windows reads %USERPROFILE% when $HOME is not set;
+//     on Unix identical to homedir.Dir().
+//  4. EvalSymlinks(osUserHomeDir()) — symlink form of USERPROFILE on Windows.
+//
+// Using homedir.Dir() first ensures that a path produced by config.ExpandPath
+// (which also calls homedir.Dir()) is always matched, regardless of whether
+// $HOME and %USERPROFILE% differ (Git Bash on Windows).
+//
+// Called per-request, never cached, so t.Setenv("HOME", ...) takes effect.
+// homedir.Dir() reads the env on every call (no cache).
 func productionHomes() []string {
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		return nil
+	seen := make(map[string]bool)
+	var homes []string
+	addIfNew := func(h string) {
+		if h == "" || seen[h] {
+			return
+		}
+		seen[h] = true
+		homes = append(homes, h)
 	}
-	homes := []string{home}
-	if real, err := filepath.EvalSymlinks(home); err == nil && real != home {
-		homes = append(homes, real)
+
+	// Source 1 & 2: homedir.Dir() (same as config.ExpandPath) + its EvalSymlinks form.
+	if h, err := homedir.Dir(); err == nil && h != "" {
+		addIfNew(h)
+		if real, err := filepath.EvalSymlinks(h); err == nil {
+			addIfNew(real)
+		}
+	}
+
+	// Source 3 & 4: os.UserHomeDir() (reads USERPROFILE on Windows) + its EvalSymlinks form.
+	if h, err := osUserHomeDir(); err == nil && h != "" {
+		addIfNew(h)
+		if real, err := filepath.EvalSymlinks(h); err == nil {
+			addIfNew(real)
+		}
+	}
+
+	if len(homes) == 0 {
+		return nil
 	}
 	return homes
 }

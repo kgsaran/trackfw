@@ -120,26 +120,51 @@ func TestHostGuard_AllowedHostsReach200OnBoard(t *testing.T) {
 }
 
 // TestHostGuard_NoPrefixMatch asserts that meu-host.lan.evil.example:4080 receives 403
-// when bindHost is "meu-host.lan", proving the guard uses exact EqualFold comparison and
-// not prefix or substring matching.
+// when bindHost is "meu-host.lan", and that localhost.evil.example:4080 receives 403
+// when bindHost is "localhost".  Both probe that the guard uses exact EqualFold comparison
+// and not prefix or substring matching.
 //
 // Conclusion: D4 (ADR-2026-12-08) — an attacker cannot bypass the guard by prefixing the
-// bind host name in a domain they control.
+// bind host name or "localhost" in a domain they control.
+// F5: localhost.evil.example:4080 must be blocked (M2b survivant — HasPrefix("localhost")
+// would pass this, EqualFold("localhost") must not).
 func TestHostGuard_NoPrefixMatch(t *testing.T) {
-	cfg := newMinimalCfg(t)
-	handler, err := newHandler(cfg, "meu-host.lan")
-	if err != nil {
-		t.Fatalf("newHandler: %v", err)
+	cases := []struct {
+		name     string
+		bindHost string
+		reqHost  string
+	}{
+		{
+			name:     "bindHost-prefix: meu-host.lan.evil.example blocked",
+			bindHost: "meu-host.lan",
+			reqHost:  "meu-host.lan.evil.example:4080",
+		},
+		{
+			// F5: localhost.evil.example must be blocked; a HasPrefix("localhost") check
+			// would incorrectly allow it because the host starts with "localhost".
+			name:     "localhost-prefix: localhost.evil.example:4080 blocked",
+			bindHost: "localhost",
+			reqHost:  "localhost.evil.example:4080",
+		},
 	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := newMinimalCfg(t)
+			handler, err := newHandler(cfg, c.bindHost)
+			if err != nil {
+				t.Fatalf("newHandler: %v", err)
+			}
 
-	req := httptest.NewRequest(http.MethodGet, "/api/board", nil)
-	req.Host = "meu-host.lan.evil.example:4080"
-	rec := httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
+			req := httptest.NewRequest(http.MethodGet, "/api/board", nil)
+			req.Host = c.reqHost
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusForbidden {
-		t.Errorf("Host meu-host.lan.evil.example:4080 bindHost meu-host.lan: expected 403, got %d (prefix matching must not occur)",
-			rec.Code)
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("Host %q bindHost %q: expected 403, got %d (prefix matching must not occur)",
+					c.reqHost, c.bindHost, rec.Code)
+			}
+		})
 	}
 }
 

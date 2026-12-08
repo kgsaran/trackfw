@@ -14,7 +14,7 @@ import (
 // chainNode represents an ADR, REQ, or Roadmap node in the governance chain graph.
 type chainNode struct {
 	ID    string `json:"id"`
-	Type  string `json:"type"`  // "adr" | "req" | "roadmap"
+	Type  string `json:"type"` // "adr" | "req" | "roadmap"
 	Title string `json:"title"`
 	State string `json:"state"`
 }
@@ -84,7 +84,7 @@ func normalizeRefSeparator(p string) string {
 // scanChainDir walks a directory tree, reading each .md file and extracting
 // frontmatter link fields to build nodes and edges.
 //
-// homes is used by chainFileID to compress paths under the user's home directory
+// homes is used by clientFileID to compress paths under the user's home directory
 // to ~/... form (D1, ADR-2026-12-08), so that absolute global ADR paths are not
 // emitted in nodes[].id or edges[].from/to.
 func scanChainDir(cfg config.ProjectConfig, root, nodeType string, homes []string) ([]chainNode, []chainEdge) {
@@ -133,7 +133,7 @@ func scanChainDir(cfg config.ProjectConfig, root, nodeType string, homes []strin
 		// D1 (ADR-2026-12-08): compress home prefix to ~ so the absolute path of a global
 		// ADR dir is never emitted in nodes[].id.  Reassignment on a separate line preserves
 		// the required script-checked substring above verbatim.
-		nodeID = chainFileID(nodeID, homes)
+		nodeID = clientFileID(nodeID, homes)
 
 		nodes = append(nodes, chainNode{
 			ID:    nodeID,
@@ -187,8 +187,8 @@ func scanChainDir(cfg config.ProjectConfig, root, nodeType string, homes []strin
 			if field == "roadmap" {
 				if resolved := validator.ResolveRoadmapRef(cfg, normalizeRefSeparator(val)); len(resolved) == 1 {
 					// D1: compress resolved roadmap path as well (roadmaps are local/relative,
-					// so chainFileID returns them unchanged; the call is defensive for consistency).
-					resolvedTo := chainFileID(normalizeRefSeparator(resolved[0]), homes)
+					// so clientFileID returns them unchanged; the call is defensive for consistency).
+					resolvedTo := clientFileID(normalizeRefSeparator(resolved[0]), homes)
 					edges = append(edges, chainEdge{From: nodeID, To: resolvedTo})
 					continue
 				}
@@ -197,8 +197,12 @@ func scanChainDir(cfg config.ProjectConfig, root, nodeType string, homes []strin
 			// D1 (ADR-2026-12-08): compress home prefix in edge.To so that an absolute
 			// frontmatter reference to a global ADR (e.g. `ADR: /Users/x/global/ADR-X.md`)
 			// is normalised to ~/... before emission, matching the compressed node.id.
-			// Reassignment on a separate line preserves the script-checked literal below verbatim.
-			val = chainFileID(val, homes)
+			//
+			// F10: order is now N→C (normalize separator first, compress after), matching
+			// the nodeID order above.  clientFileID receives the already-normalized value,
+			// and the final normalizeRefSeparator in the append is a no-op for compressed
+			// (~/...) paths — it preserves the script-checked literal verbatim.
+			val = clientFileID(normalizeRefSeparator(val), homes)
 			edges = append(edges, chainEdge{From: nodeID, To: normalizeRefSeparator(val)})
 		}
 	}

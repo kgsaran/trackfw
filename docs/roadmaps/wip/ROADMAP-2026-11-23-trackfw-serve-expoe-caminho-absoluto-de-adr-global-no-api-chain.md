@@ -231,13 +231,14 @@ O F6 foi conferido no código. `ExpandPath` usa `homedir.Dir()`, que lê o `HOME
 usa `os.UserHomeDir()`, que lê o `USERPROFILE`. A causa é a mesma desta REQ e entra no ML-2C.
 
 ### ML-2C — Corretivo da Wave 2 (apolo-tf)
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Origem:** M-05 do ML-2A; F1 a F12 do ML-2B.
 **Files affected:**
 - `internal/serve/fileid.go` e `internal/serve/api_file.go`;
 - `internal/serve/api_chain_test.go`, `internal/serve/api_file_test.go`, `internal/serve/fileid_test.go` e
   `internal/serve/serve_host_test.go`;
-- `internal/serve/api_chain.go`, só se o F10 pedir.
+- `internal/serve/api_chain.go` (F9 e F10);
+- `internal/serve/api_board.go`: só `gofmt` na struct `boardItem`, sem mudança de comportamento.
 
 **Actions:**
 1. **F6:** `productionHomes` também inclui `homedir.Dir()`, o mesmo de `config.ExpandPath`, com a forma `EvalSymlinks`,
@@ -266,12 +267,30 @@ usa `os.UserHomeDir()`, que lê o `USERPROFILE`. A causa é a mesma desta REQ e 
 `go test ./...`.
 
 **Acceptance criteria:**
-- [ ] a mutação M2b (`HasPrefix("localhost")`) e a M7 (`From` sem compressão) passam a reprovar algum teste (medido e
+- [x] a mutação M2b (`HasPrefix("localhost")`) e a M7 (`From` sem compressão) passam a reprovar algum teste (medido e
       revertido)
-- [ ] M-05 dá 404 e o contra-braço dá 200
-- [ ] o teste do F6 reprova sem `homedir.Dir()` em `productionHomes` (medido e revertido)
-- [ ] `HOME=<x> TMPDIR=<x>/tmp go test ./internal/serve/` verde
-- [ ] todo teste novo declara no relatório, em uma frase, a conclusão que afirma
+- [x] M-05 dá 404 e o contra-braço dá 200
+- [x] o teste do F6 reprova sem `homedir.Dir()` em `productionHomes` (medido e revertido)
+- [x] `HOME=<x> TMPDIR=<x>/tmp go test ./internal/serve/` verde
+- [x] todo teste novo declara no relatório, em uma frase, a conclusão que afirma
+
+**Auditoria (zeus):**
+- Diff lido. `go test ./internal/serve/` deu rc=0.
+- As cinco mordidas relatadas têm a saída de FAIL citada: M2b, M7, F6, M-05 e F7.
+- O `api_board.go` não estava no relatório. Conferi o diff: é só `gofmt`.
+- Pendência que vira o ML-2D: `isADRBasename` copia `validator.isADRFileName`, e as duas podem divergir. É o mesmo
+  padrão do M1 da REQ-2026-11-24.
+
+### ML-2D — Predicado de nome de ADR com fonte única (apolo-tf)
+**Status:** 🔄 In progress
+**Files affected:**
+- `internal/validator/validator.go`: exportar `IsADRFileName`, atualizando os usos internos;
+- `internal/validator/` em qualquer outro arquivo que chame `isADRFileName`;
+- `internal/serve/api_file.go`: remover `isADRBasename` e usar `validator.IsADRFileName`.
+
+**Acceptance criteria:**
+- [ ] `grep -rn 'func isADRBasename\|func isADRFileName' internal/` sai vazio
+- [ ] `go test ./internal/serve/ ./internal/validator/` verde
 
 **Wave gates:**
 ```bash

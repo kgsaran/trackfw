@@ -5,7 +5,6 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -219,7 +218,6 @@ func TestFileHandler_SymlinkInsideRoot(t *testing.T) {
 	}
 }
 
-
 // ─── Global ADR handler tests: D2 (ADR-2026-12-08) ────────────────────────────
 
 // buildCfgWithGlobalADR returns a ProjectConfig with one relative (local) adr dir
@@ -227,7 +225,7 @@ func TestFileHandler_SymlinkInsideRoot(t *testing.T) {
 func buildCfgWithGlobalADR(base, homeDir string) config.ProjectConfig {
 	return config.ProjectConfig{
 		ADRDirs: []string{
-			filepath.Join(base, "docs", "adr"),   // local
+			filepath.Join(base, "docs", "adr"),    // local
 			filepath.Join(homeDir, "canary-adrs"), // global (absolute)
 		},
 		REQDir:     filepath.Join(base, "docs", "req"),
@@ -243,10 +241,7 @@ func buildCfgWithGlobalADR(base, homeDir string) config.ProjectConfig {
 func TestFileHandler_GlobalADR_TildePathServed(t *testing.T) {
 	base := t.TempDir()
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
-	if runtime.GOOS == "windows" {
-		t.Setenv("USERPROFILE", homeDir)
-	}
+	setFakeHome(t, homeDir)
 
 	globalADRDir := filepath.Join(homeDir, "canary-adrs")
 	if err := os.MkdirAll(globalADRDir, 0755); err != nil {
@@ -280,10 +275,7 @@ func TestFileHandler_GlobalADR_TildePathServed(t *testing.T) {
 func TestFileHandler_GlobalADR_NonADRFilename404(t *testing.T) {
 	base := t.TempDir()
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
-	if runtime.GOOS == "windows" {
-		t.Setenv("USERPROFILE", homeDir)
-	}
+	setFakeHome(t, homeDir)
 
 	globalADRDir := filepath.Join(homeDir, "canary-adrs")
 	if err := os.MkdirAll(globalADRDir, 0755); err != nil {
@@ -310,15 +302,12 @@ func TestFileHandler_GlobalADR_NonADRFilename404(t *testing.T) {
 // ids built by WalkADRFilePaths; a traversal path never appears in that map.
 //
 // Conclusion: D2 (ADR-2026-12-08) — the per-request enumeration approach inherently
-// rejects path traversal: only paths that chainFileID produces from actual file paths
+// rejects path traversal: only paths that clientFileID produces from actual file paths
 // can match.
 func TestFileHandler_GlobalADR_TildeTraversal404(t *testing.T) {
 	base := t.TempDir()
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
-	if runtime.GOOS == "windows" {
-		t.Setenv("USERPROFILE", homeDir)
-	}
+	setFakeHome(t, homeDir)
 
 	globalADRDir := filepath.Join(homeDir, "canary-adrs")
 	if err := os.MkdirAll(globalADRDir, 0755); err != nil {
@@ -345,10 +334,7 @@ func TestFileHandler_GlobalADR_TildeTraversal404(t *testing.T) {
 func TestFileHandler_GlobalADR_SymlinkOutsideADRDir404(t *testing.T) {
 	base := t.TempDir()
 	homeDir := t.TempDir()
-	t.Setenv("HOME", homeDir)
-	if runtime.GOOS == "windows" {
-		t.Setenv("USERPROFILE", homeDir)
-	}
+	setFakeHome(t, homeDir)
 
 	globalADRDir := filepath.Join(homeDir, "canary-adrs")
 	if err := os.MkdirAll(globalADRDir, 0755); err != nil {
@@ -380,5 +366,182 @@ func TestFileHandler_GlobalADR_SymlinkOutsideADRDir404(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "SECRET_CONTENT") {
 		t.Error("body must not contain secret content")
+	}
+}
+
+// TestFileHandler_GlobalADR_IntraSubdirTraversal404 — F4: a canary ADR outside the
+// configured adr_dir global (but inside the same home) must NOT be reachable via a
+// traversal id like ~/canary-adrs/../ADR-secret.md, even when such a path could resolve
+// to a valid ADR file on disk.
+//
+// Conclusion: D2 (ADR-2026-12-08) — serveGlobalADR enumerates WalkADRFilePaths(adrDir);
+// a traversal path is never produced by WalkADRFilePaths so it never matches, even when
+// an M5-fiel fallback (prefix-based) would have served it.
+func TestFileHandler_GlobalADR_IntraSubdirTraversal404(t *testing.T) {
+	base := t.TempDir()
+	homeDir := t.TempDir()
+	setFakeHome(t, homeDir)
+
+	// adr_dir is ~/canary-adrs
+	globalADRDir := filepath.Join(homeDir, "canary-adrs")
+	if err := os.MkdirAll(globalADRDir, 0755); err != nil {
+		t.Fatalf("MkdirAll globalADRDir: %v", err)
+	}
+	// Canary: a valid ADR file OUTSIDE canary-adrs (at homeDir root) with a secret payload.
+	// If traversal ~/canary-adrs/../ADR-secret.md were allowed, its content would be leaked.
+	canaryContent := "CANARY_SECRET_CONTENT_INTRA_HOME"
+	if err := os.WriteFile(filepath.Join(homeDir, "ADR-secret.md"), []byte(canaryContent), 0644); err != nil {
+		t.Fatalf("WriteFile canary: %v", err)
+	}
+	// A legitimate ADR inside the configured dir.
+	if err := os.WriteFile(filepath.Join(globalADRDir, "ADR-legit.md"), []byte("# ADR legit\n"), 0644); err != nil {
+		t.Fatalf("WriteFile legit: %v", err)
+	}
+
+	cfg := buildCfgWithGlobalADR(base, homeDir)
+	// traversal id that would resolve to homeDir/ADR-secret.md if cleaned
+	req := httptest.NewRequest(http.MethodGet, "/api/file?path=~/canary-adrs/../ADR-secret.md", nil)
+	rec := httptest.NewRecorder()
+	chdir(t, base)
+	fileHandler(rec, req, cfg)
+
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("expected 404, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), canaryContent) {
+		t.Error("body must not contain canary content — traversal must be rejected")
+	}
+}
+
+// TestFileHandler_GlobalADR_M05_HomeAsRootIntraSymlinkBlocked — M-05: when adr_dirs = [homeDir]
+// (the entire home as ADR root), an ADR-*.md symlink pointing to a sensitive file WITHIN the
+// home (e.g., .ssh/id_rsa) must return 404.  Before the M-05 fix, containment passed because
+// the target is inside the containment root.
+//
+// Conclusion: M-05 (ADR-2026-12-08) — the resolved target must be a regular file whose
+// basename passes isADRBasename; this prevents intra-root symlink escalation when home is root.
+func TestFileHandler_GlobalADR_M05_HomeAsRootIntraSymlinkBlocked(t *testing.T) {
+	homeDir := t.TempDir()
+	setFakeHome(t, homeDir)
+
+	// Create a fake .ssh directory with a "sensitive" file inside home.
+	sshDir := filepath.Join(homeDir, ".ssh")
+	if err := os.MkdirAll(sshDir, 0700); err != nil {
+		t.Fatalf("MkdirAll .ssh: %v", err)
+	}
+	secretContent := "FAKE_SSH_KEY_CONTENT"
+	secretPath := filepath.Join(sshDir, "id_rsa")
+	if err := os.WriteFile(secretPath, []byte(secretContent), 0600); err != nil {
+		t.Fatalf("WriteFile id_rsa: %v", err)
+	}
+
+	// ADR-escape.md → homeDir/.ssh/id_rsa (intra-home symlink)
+	escapeLinkPath := filepath.Join(homeDir, "ADR-escape.md")
+	if !symlinkOrSkip(t, secretPath, escapeLinkPath) {
+		return
+	}
+
+	// adr_dirs = [homeDir] — entire home as ADR root
+	cfg := config.ProjectConfig{
+		ADRDirs:    []string{homeDir},
+		REQDir:     filepath.Join(homeDir, "req"),
+		RoadmapDir: filepath.Join(homeDir, "roadmaps"),
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/file?path=~/ADR-escape.md", nil)
+	rec := httptest.NewRecorder()
+	chdir(t, homeDir)
+	fileHandler(rec, req, cfg)
+
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("M-05: expected 404, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if strings.Contains(rec.Body.String(), secretContent) {
+		t.Error("M-05: body must not contain secret content — intra-home symlink must be blocked")
+	}
+}
+
+// TestFileHandler_GlobalADR_M05_IntraDirSymlinkAllowed — M-05 counter-arm:
+// an ADR-a.md symlink pointing to ADR-b.md in the SAME adr_dir must still return 200,
+// because the target is a regular ADR file within the dir.
+//
+// Conclusion: M-05 (ADR-2026-12-08) — the basename and regular-file check do not block
+// legitimate intra-dir symlinks whose target is itself a valid ADR-*.md file.
+func TestFileHandler_GlobalADR_M05_IntraDirSymlinkAllowed(t *testing.T) {
+	base := t.TempDir()
+	homeDir := t.TempDir()
+	setFakeHome(t, homeDir)
+
+	globalADRDir := filepath.Join(homeDir, "canary-adrs")
+	if err := os.MkdirAll(globalADRDir, 0755); err != nil {
+		t.Fatalf("MkdirAll globalADRDir: %v", err)
+	}
+
+	// ADR-b.md is a real regular file
+	bContent := "# ADR B\nContent of B.\n"
+	bPath := filepath.Join(globalADRDir, "ADR-b.md")
+	if err := os.WriteFile(bPath, []byte(bContent), 0644); err != nil {
+		t.Fatalf("WriteFile ADR-b.md: %v", err)
+	}
+
+	// ADR-a.md → ADR-b.md (intra-dir symlink — both are valid ADR files in the same dir)
+	aPath := filepath.Join(globalADRDir, "ADR-a.md")
+	if !symlinkOrSkip(t, bPath, aPath) {
+		return
+	}
+
+	cfg := buildCfgWithGlobalADR(base, homeDir)
+
+	req := httptest.NewRequest(http.MethodGet, "/api/file?path=~/canary-adrs/ADR-a.md", nil)
+	rec := httptest.NewRecorder()
+	chdir(t, base)
+	fileHandler(rec, req, cfg)
+
+	if rec.Code != http.StatusOK {
+		t.Errorf("M-05 counter-arm: expected 200, got %d; body: %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Body.String(); got != bContent {
+		t.Errorf("M-05 counter-arm: content mismatch: got %q, want %q", got, bContent)
+	}
+}
+
+// TestFileHandler_GlobalADR_RelativeAdrDirSkipped — F11: when adr_dirs contains a
+// relative path that happens to begin with "~/", serveGlobalADR skips it via the
+// !filepath.IsAbs guard and returns 404.
+//
+// Conclusion: D2 (ADR-2026-12-08) — the !filepath.IsAbs(adrDir) continue guard is
+// discriminating: a relative dir that looks like a tilde path is not served as a global
+// ADR dir; only absolute paths reach the WalkADRFilePaths loop.
+func TestFileHandler_GlobalADR_RelativeAdrDirSkipped(t *testing.T) {
+	base := t.TempDir()
+	homeDir := t.TempDir()
+	setFakeHome(t, homeDir)
+
+	// Create a relative "~/canary-adrs" directory inside base (literal tilde dir).
+	tildeDirInBase := filepath.Join(base, "~", "canary-adrs")
+	if err := os.MkdirAll(tildeDirInBase, 0755); err != nil {
+		t.Fatalf("MkdirAll tilde dir: %v", err)
+	}
+	// Put an ADR file inside the literal tilde dir.
+	if err := os.WriteFile(filepath.Join(tildeDirInBase, "ADR-local.md"), []byte("# ADR local\n"), 0644); err != nil {
+		t.Fatalf("WriteFile ADR-local.md: %v", err)
+	}
+
+	// adr_dirs has only the relative "~/canary-adrs" (not absolute) — should be skipped.
+	cfg := config.ProjectConfig{
+		ADRDirs:    []string{"~/canary-adrs"},
+		REQDir:     filepath.Join(base, "req"),
+		RoadmapDir: filepath.Join(base, "roadmaps"),
+	}
+
+	chdir(t, base)
+	req := httptest.NewRequest(http.MethodGet, "/api/file?path=~/canary-adrs/ADR-local.md", nil)
+	rec := httptest.NewRecorder()
+	fileHandler(rec, req, cfg)
+
+	// The relative dir is skipped by !filepath.IsAbs; no match → 404.
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("F11: expected 404 for relative adr_dir starting with ~/; got %d; body: %s",
+			rec.Code, rec.Body.String())
 	}
 }

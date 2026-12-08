@@ -85,7 +85,17 @@ func TestChainHandler_EdgeToleratesDirtyBackslashReference(t *testing.T) {
 
 // TestChainHandler_EdgeStillResolvesWithPortableReference — controle: referência já gravada
 // com "/" (comportamento normal pós-fix) continua resolvendo.
+//
+// F2: usa um fake home apontando para um sibling de base (não aninhado), para que o teste
+// seja independente de TMPDIR estar dentro de HOME — condição que era a fonte de falha no
+// ambiente hermético (HOME=TMPDIR).  O edge.To comprimido é comparado contra a forma ~/...
+// em vez do caminho absoluto, tornando o teste robusto à compressão D1.
 func TestChainHandler_EdgeStillResolvesWithPortableReference(t *testing.T) {
+	// Use a sibling home dir (not an ancestor of base) so that TMPDIR under HOME
+	// does not cause the roadmap path to be compressed into ~/... form.
+	homeDir := t.TempDir()
+	setFakeHome(t, homeDir)
+
 	base := t.TempDir()
 	reqDir := filepath.Join(base, "req")
 	roadmapDir := filepath.Join(base, "roadmaps")
@@ -122,15 +132,30 @@ func TestChainHandler_EdgeStillResolvesWithPortableReference(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 
+	// The roadmap node's ID after D1 compression.  Since base is not under homeDir
+	// (sibling dirs), clientFileID returns the absolute path unchanged.
+	// Compare against the roadmap node's actual ID to be robust against future
+	// compression changes.
+	var roadmapNodeID string
+	for _, n := range resp.Nodes {
+		if n.Type == "roadmap" {
+			roadmapNodeID = n.ID
+			break
+		}
+	}
+	if roadmapNodeID == "" {
+		t.Fatalf("roadmap node not found; nodes: %+v", resp.Nodes)
+	}
+
 	found := false
 	for _, e := range resp.Edges {
-		if e.To == cleanRef {
+		if e.To == roadmapNodeID {
 			found = true
 			break
 		}
 	}
 	if !found {
-		t.Errorf("aresta com referência já portável deveria continuar resolvendo; edges: %+v", resp.Edges)
+		t.Errorf("aresta com referência já portável deveria continuar resolvendo; roadmapNodeID=%q edges: %+v", roadmapNodeID, resp.Edges)
 	}
 }
 
@@ -434,8 +459,10 @@ func TestChainHandler_GlobalADR_HomeNotInJSON(t *testing.T) {
 		}
 	}
 
-	// Global ADR file
-	globalADRContent := "---\nstatus: Accepted\n---\n# ADR Global Canary\n"
+	// Global ADR file — includes a req: link so edges[].from of this node is generated
+	// and can be verified to not contain the home path (F3 / M7).
+	reqPath := filepath.ToSlash(filepath.Join(reqDir, "REQ-canary.md"))
+	globalADRContent := "---\nstatus: Accepted\nreq: " + reqPath + "\n---\n# ADR Global Canary\n"
 	globalADRPath := filepath.Join(globalADRDir, "ADR-global-canary.md")
 	if err := os.WriteFile(globalADRPath, []byte(globalADRContent), 0644); err != nil {
 		t.Fatalf("WriteFile global ADR: %v", err)
@@ -487,6 +514,20 @@ func TestChainHandler_GlobalADR_HomeNotInJSON(t *testing.T) {
 				t.Errorf("edge.to leaks home: %q contains %q", e.To, hf)
 			}
 		}
+	}
+
+	// F3 / M7: assert at least one edge has From == the compressed global ADR id.
+	// This guarantees edges[].from is covered — the check above would be vacuously
+	// true if no edge originated from the global ADR node.
+	wantFromID := "~/canary-adrs/ADR-global-canary.md"
+	var fromFound bool
+	for _, e := range resp.Edges {
+		if e.From == wantFromID {
+			fromFound = true
+		}
+	}
+	if !fromFound {
+		t.Errorf("no edge with From == %q found; edges: %+v", wantFromID, resp.Edges)
 	}
 }
 
@@ -577,25 +618,10 @@ func TestChainHandler_GlobalADR_TildeNodeAndEdgePresent(t *testing.T) {
 	}
 }
 
-// TestChainHandler_GlobalADR_BiteArm — braço de mordida:
-// com a função de id retornando o caminho sem compressão (simulado por passar homes=nil
-// para uma função auxiliar de teste que chama scanChainDir diretamente),
-// o canário falha — ou seja, o home aparece no JSON.
-// Este teste usa uma forma diferente: chama chainFileID com homes nil e verifica que
-// um caminho absoluto não é comprimido (prova que a compressão depende de homes não-nil).
-//
-// Conclusão do ML: sem a lista de homes, chainFileID retorna o caminho absoluto inalterado,
-// o que é exatamente o defeito que D1 corrige.
-func TestChainHandler_GlobalADR_BiteArm_NilHomesDoNotCompress(t *testing.T) {
-	absPath := "/home/testuser/canary-adrs/ADR-global-canary.md"
-	got := chainFileID(absPath, nil)
-	if got != absPath {
-		t.Errorf("bite arm: chainFileID with nil homes must return path unchanged; got %q", got)
-	}
-	// And with the correct homes, it must compress.
-	homes := []string{"/home/testuser"}
-	compressed := chainFileID(absPath, homes)
-	if compressed != "~/canary-adrs/ADR-global-canary.md" {
-		t.Errorf("chainFileID with correct homes must compress; got %q", compressed)
-	}
-}
+// Note (F1): TestChainHandler_GlobalADR_BiteArm_NilHomesDoNotCompress was removed.
+// It called clientFileID with nil homes — a subset of two cases already in
+// TestClientFileID_Table ("nil homes" and "prefix match") — and did NOT call
+// scanChainDir or the handler, so productionHomes() returning nil would have passed
+// the test while the handler leaked home paths.  The real bite arm for productionHomes
+// is TestProductionHomes_F6_HomedirDirIncluded (fileid_test.go), and the handler-level
+// bite is exercised by M6 killing TestChainHandler_GlobalADR_HomeNotInJSON.
