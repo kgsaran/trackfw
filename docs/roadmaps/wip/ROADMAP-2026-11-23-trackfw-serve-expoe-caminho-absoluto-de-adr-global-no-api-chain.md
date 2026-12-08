@@ -91,7 +91,78 @@ grep -q "Residual" docs/seguranca/2026-12-08-wave0-serve-caminho-absoluto.md
 ```
 
 ## Wave 1 — Implementação
-> Dependencies: Wave 0 auditada e ADR com a decisão do id. O detalhe dos MLs é escrito depois da Wave 0.
+> Dependencies: Wave 0 auditada. Decisão: docs/adr/ADR-2026-12-08-trackfw-serve-nao-expoe-o-home-nem-responde-a-outra-origem-id-de-adr-global-com-til-sem-cors-e-host-validado.md.
+> ML-1A e ML-1B são sequenciais, porque os dois editam `internal/serve/api_chain.go` e `internal/serve/api_file.go`.
+
+### ML-1A — Sem CORS e `Host` validado (apolo-tf)
+**Status:** ⬜ Pending
+**Decisão:** ADR-2026-12-08, D3 e D4.
+**Files affected:**
+- `internal/serve/serve.go`, `internal/serve/api_board.go`, `internal/serve/api_chain.go`, `internal/serve/api_file.go`,
+  `internal/serve/api_metrics.go` e `internal/serve/api_attention.go`;
+- testes novos em `internal/serve/serve_host_test.go`;
+- testes existentes em `internal/serve/*_test.go` que afirmem o cabeçalho CORS. Liste no relatório cada um que tocar.
+
+**Actions:**
+1. Remover `setCORSHeaders` e todas as chamadas.
+2. Envolver o mux de `Start` num middleware que valida `r.Host`:
+   - tirar a porta com `net.SplitHostPort`, ou o host inteiro se não houver porta;
+   - tirar os colchetes de IPv6;
+   - aceitar se for literal IP (`net.ParseIP`), `localhost`, ou `strings.EqualFold` com o `--host` do bind;
+   - qualquer outro valor recebe 403 com o corpo fixo `forbidden host\n`, sem eco do valor.
+   - Extraia o middleware numa função testável, por exemplo `hostGuard(bindHost string, next http.Handler)`.
+3. Nenhuma outra mudança de comportamento.
+
+**Acceptance criteria:**
+- [ ] teste: `Host: evil.example:4080` → 403 em `/`, `/static/app.js` e nos 5 `/api/*`
+- [ ] contra-braço: `localhost:4080`, `127.0.0.1:4080`, `[::1]:4080` e o `--host` explícito (ex.: `meu-host.lan`) → 200 em
+      `/api/board`
+- [ ] teste: nenhuma resposta de `/api/*` tem `Access-Control-Allow-Origin`
+- [ ] braço de mordida: sem o middleware, o teste do `evil.example` reprova (medido e revertido)
+- [ ] todo teste novo declara no relatório, em uma frase, a conclusão que afirma
+
+### ML-1B — id de ADR global com `~` e drawer seguro (apolo-tf)
+**Status:** ⬜ Pending
+**Dependencies:** ML-1A auditado.
+**Decisão:** ADR-2026-12-08, D1 e D2.
+**Files affected:**
+- `internal/serve/api_chain.go` e `internal/serve/api_file.go`;
+- um arquivo novo para a função de id compartilhada, se for mais claro: `internal/serve/fileid.go`;
+- testes em `internal/serve/api_chain_test.go`, `internal/serve/api_file_test.go` e `internal/serve/fileid_test.go`.
+
+**Actions:**
+1. A função de id recebe o caminho léxico do `WalkDir` e o home, nas duas formas: `UserHomeDir` e `EvalSymlinks`.
+   - Em forma `/`, o prefixo do home vira `~`.
+   - No Windows a comparação usa `EqualFold`.
+   - Caminho de projeto continua relativo, como hoje.
+   - O home deve ser injetável no teste. Não leia o `HOME` real da máquina dentro do teste.
+2. `scanChainDir` aplica a função a `nodes[].id`, `edges[].from` e `edges[].to`. O `edges[].to` absoluto, ou com `~`,
+   casa o nó.
+3. Ramo novo no `fileHandler`, para o `path` que começa com `~/`:
+   - enumerar `WalkADRFilePaths` de cada `adr_dirs` global, por requisição;
+   - montar `{id → caminho}` com a mesma função e exigir chave exata;
+   - `EvalSymlinks(caminho)` contido em `EvalSymlinks(raiz)`;
+   - se não casar, 404 com o corpo atual.
+   - Os diretórios globais não entram em `buildAllowedDirs`.
+
+**Acceptance criteria:**
+- [ ] canário com `HOME` em `t.TempDir()`: nenhum campo `id`, `from` ou `to` do `/api/chain` contém o home, nas duas
+      formas. A verificação decodifica o JSON e não faz grep no texto cru
+- [ ] contra-braço: o ADR global aparece como `~/...`, e a aresta REQ→ADR global existe, tanto com o vínculo escrito com
+      `~` quanto com o caminho absoluto
+- [ ] `/api/file?path=~/<id enumerado>` → 200 com o conteúdo
+- [ ] `/api/file?path=~/<arquivo não ADR do mesmo dir>` → 404
+- [ ] `/api/file?path=~/<ADR-x.md symlink para fora>` → 404, quando o sistema permitir symlink
+- [ ] braço de mordida: sem a compressão, o canário reprova (medido e revertido)
+- [ ] todo teste novo declara no relatório, em uma frase, a conclusão que afirma
+
+**Wave gates:**
+```bash
+go build ./...
+go vet ./...
+go test ./internal/serve/ ./internal/commands/
+go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
+```
 
 ## Wave 2 — Revisão independente
 > Dependencies: Wave 1. Red team (hades-tf) e revisão de qualidade (hefesto-tf).
