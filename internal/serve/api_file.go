@@ -27,8 +27,6 @@ import (
 //
 // A legitimate symlink whose target also lives inside an allowed root is served normally.
 func fileHandler(w http.ResponseWriter, r *http.Request, cfg config.ProjectConfig) {
-	setCORSHeaders(w)
-
 	rawPath := r.URL.Query().Get("path")
 	if rawPath == "" {
 		http.Error(w, "missing path parameter", http.StatusBadRequest)

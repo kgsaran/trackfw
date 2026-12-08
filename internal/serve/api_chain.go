@@ -33,7 +33,6 @@ type chainResponse struct {
 
 // chainHandler handles GET /api/chain.
 func chainHandler(w http.ResponseWriter, _ *http.Request, cfg config.ProjectConfig) {
-	setCORSHeaders(w)
 	w.Header().Set("Content-Type", "application/json")
 
 	var nodes []chainNode

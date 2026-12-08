@@ -39,7 +39,6 @@ var boardStates = []string{"backlog", "analyzing", "wip", "blocked", "done", "ab
 
 // boardHandler handles GET /api/board.
 func boardHandler(w http.ResponseWriter, _ *http.Request, cfg config.ProjectConfig) {
-	setCORSHeaders(w)
 	w.Header().Set("Content-Type", "application/json")
 
 	columns := make(map[string][]boardItem)
@@ -264,7 +263,3 @@ func extractTitle(path, filename string) string {
 	return strings.TrimSuffix(filename, ".md")
 }
 
-// setCORSHeaders sets the Access-Control-Allow-Origin header for local dev.
-func setCORSHeaders(w http.ResponseWriter) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-}

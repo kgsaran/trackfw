@@ -38,7 +38,6 @@ var openStates = map[string]bool{
 
 // metricsHandler handles GET /api/metrics.
 func metricsHandler(w http.ResponseWriter, _ *http.Request, cfg config.ProjectConfig) {
-	setCORSHeaders(w)
 	w.Header().Set("Content-Type", "application/json")
 
 	transitions, logErr := ParseLog(cfg.RoadmapDir)

@@ -19,7 +19,6 @@ type attentionResponse struct {
 }
 
 func attentionHandler(w http.ResponseWriter, _ *http.Request, cfg config.ProjectConfig) {
-	setCORSHeaders(w)
 	w.Header().Set("Content-Type", "application/json")
 
 	attentionFile := filepath.Join(cfg.RoadmapDir, ".trackfw-attention.json")

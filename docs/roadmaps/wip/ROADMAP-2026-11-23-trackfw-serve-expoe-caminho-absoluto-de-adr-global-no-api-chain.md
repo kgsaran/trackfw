@@ -95,7 +95,7 @@ grep -q "Residual" docs/seguranca/2026-12-08-wave0-serve-caminho-absoluto.md
 > ML-1A e ML-1B são sequenciais, porque os dois editam `internal/serve/api_chain.go` e `internal/serve/api_file.go`.
 
 ### ML-1A — Sem CORS e `Host` validado (apolo-tf)
-**Status:** ⬜ Pending
+**Status:** ✅ Done
 **Decisão:** ADR-2026-12-08, D3 e D4.
 **Files affected:**
 - `internal/serve/serve.go`, `internal/serve/api_board.go`, `internal/serve/api_chain.go`, `internal/serve/api_file.go`,
@@ -114,15 +114,23 @@ grep -q "Residual" docs/seguranca/2026-12-08-wave0-serve-caminho-absoluto.md
 3. Nenhuma outra mudança de comportamento.
 
 **Acceptance criteria:**
-- [ ] teste: `Host: evil.example:4080` → 403 em `/`, `/static/app.js` e nos 5 `/api/*`
-- [ ] contra-braço: `localhost:4080`, `127.0.0.1:4080`, `[::1]:4080` e o `--host` explícito (ex.: `meu-host.lan`) → 200 em
+- [x] teste: `Host: evil.example:4080` → 403 em `/`, `/static/app.js` e nos 5 `/api/*`
+- [x] contra-braço: `localhost:4080`, `127.0.0.1:4080`, `[::1]:4080` e o `--host` explícito (ex.: `meu-host.lan`) → 200 em
       `/api/board`
-- [ ] teste: nenhuma resposta de `/api/*` tem `Access-Control-Allow-Origin`
-- [ ] braço de mordida: sem o middleware, o teste do `evil.example` reprova (medido e revertido)
-- [ ] todo teste novo declara no relatório, em uma frase, a conclusão que afirma
+- [x] teste: nenhuma resposta de `/api/*` tem `Access-Control-Allow-Origin`
+- [x] braço de mordida: sem o middleware, o teste do `evil.example` reprova (medido e revertido)
+- [x] todo teste novo declara no relatório, em uma frase, a conclusão que afirma
+
+**Auditoria (zeus):**
+- Li o diff. `newMux` e `newHandler` foram extraídos, e `Start` serve o handler já com o guard.
+- Sonda no binário, com o projeto em scratch e `HOME` isolado:
+  - `Host: evil.example` → 403;
+  - `localhost` e `127.0.0.1` → 200;
+  - 0 cabeçalhos `Access-Control-*`.
+- Teste de mordida relatado pelo executor: sem o guard, os 7 subtestes reprovam.
 
 ### ML-1B — id de ADR global com `~` e drawer seguro (apolo-tf)
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Dependencies:** ML-1A auditado.
 **Decisão:** ADR-2026-12-08, D1 e D2.
 **Files affected:**
