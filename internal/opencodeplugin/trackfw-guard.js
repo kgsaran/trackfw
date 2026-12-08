@@ -570,6 +570,118 @@ function selfProtect(tool, args, projectDir) {
 }
 
 /**
+ * Calls trackfw guard write-scope via spawnSync with an argv array for a single
+ * absolute file path. Used by FILE_WRITE_TOOLS after the credential guard.
+ * Fail-closed: throws if result.error (ENOENT, ETIMEDOUT, etc.) OR status !== 0.
+ *
+ * PascalCase mapping (E3, ADR-2026-11-24):
+ *   write → "Write"  |  edit → "Edit"  |  patch/apply_patch → "Write" (per target)
+ *
+ * @param {string}      pascalToolName — "Write" or "Edit"
+ * @param {string}      filePath       — absolute path to the write target
+ * @param {string}      projectDir     — project root (cwd for the guard)
+ * @param {string|null} agentID        — agent_id for subagent payloads; null for main session
+ * @param {string|null} agentType      — agent_type; null when absent
+ */
+function runWriteScope(pascalToolName, filePath, projectDir, agentID, agentType) {
+  var payload = {
+    hook_source: "opencode",
+    tool_name: pascalToolName,
+    tool_input: { file_path: filePath },
+    cwd: projectDir,
+  }
+  if (agentID) {
+    payload.agent_id = agentID
+    if (agentType) {
+      payload.agent_type = agentType
+    }
+  }
+  var result = childProcess.spawnSync(
+    "trackfw",
+    ["guard", "write-scope"],
+    {
+      input: JSON.stringify(payload),
+      encoding: "utf8",
+      timeout: 30000,
+      cwd: projectDir,
+    }
+  )
+  if (result.error || result.status !== 0) {
+    throw new Error(
+      result.error
+        ? "trackfw not found or timed out: " + result.error.message
+        : (result.stderr || "").trim() || "trackfw guard write-scope: operation blocked"
+    )
+  }
+}
+
+/**
+ * Calls write-scope for every target extracted from a patch/apply_patch payload.
+ * Per E3 (ADR-2026-11-24):
+ *   - All patch headers (OpenAI ***, unified +++/---, git diff/rename/copy) supply targets.
+ *   - For each target that is strictly under projectDir, N5 suffix variants are also checked
+ *     (1 to k-1 leading components stripped, re-rooted at projectDir).  This defeats the
+ *     git-apply -pN bypass: "+++ z/.claude/settings.json" → canonical target has "z/" prefix
+ *     but strip-1 gives ".claude/settings.json" which IS frozen for subagents.
+ *   - All unique paths are deduped before any spawn.
+ *   - The free-text mention scan (N5-ML5I5) is NOT repeated here; selfProtect already ran it.
+ *   - First deny throws immediately (fail-closed on first reject).
+ *
+ * @param {object}      args       — tool args (patchText, patch, and other string fields)
+ * @param {string}      projectDir — project root
+ * @param {string|null} agentID    — agent_id or null
+ * @param {string|null} agentType  — agent_type or null
+ */
+function checkWriteScopeForPatch(args, projectDir, agentID, agentType) {
+  // Collect patch texts — same field scan as selfProtect
+  var textsToScan = []
+  var knownKeys = {filePath: true, path: true, file_path: true, file: true}
+  var patchText = args.patchText != null ? args.patchText
+    : (args.patch != null ? args.patch : null)
+  if (patchText != null) textsToScan.push(patchText)
+  for (var k in args) {
+    if (Object.prototype.hasOwnProperty.call(args, k) &&
+        typeof args[k] === "string" &&
+        !knownKeys[k] &&
+        args[k] !== patchText) {
+      textsToScan.push(args[k])
+    }
+  }
+
+  // Build deduped target list (primary + N5 suffix variants)
+  var seen = {}
+  var allTargets = []
+  for (var ti = 0; ti < textsToScan.length; ti++) {
+    var extracted = extractPatchTargets(textsToScan[ti], projectDir)
+    for (var i = 0; i < extracted.length; i++) {
+      var target = extracted[i]
+      if (!seen[target]) {
+        seen[target] = true
+        allTargets.push(target)
+      }
+      // N5: for each target strictly under projectDir, add paths with 1..k-1 leading
+      // components stripped, re-rooted at projectDir.
+      var rel = nodePath.relative(projectDir, target)
+      if (rel && rel.indexOf("..") !== 0) {
+        var parts = rel.split(nodePath.sep)
+        for (var n = 1; n < parts.length; n++) {
+          var stripped = nodePath.resolve(projectDir, parts.slice(n).join(nodePath.sep))
+          if (!seen[stripped]) {
+            seen[stripped] = true
+            allTargets.push(stripped)
+          }
+        }
+      }
+    }
+  }
+
+  // selfProtect already enforces fail-closed for no-target patches; skip empty set.
+  for (var j = 0; j < allTargets.length; j++) {
+    runWriteScope("Write", allTargets[j], projectDir, agentID, agentType)
+  }
+}
+
+/**
  * Calls trackfw guard <guardCmd> via spawnSync with an argv array.
  * Fail-closed: throws if result.error (ENOENT, ETIMEDOUT, etc.) OR status !== 0.
  *
@@ -644,12 +756,18 @@ function runGuard(guardCmd, tool, args, projectDir) {
 /**
  * Checks the tool and calls applicable guards (ADR D3, D7).
  * shell/bash:            credential + git-branch.
- * write/edit/patch/apply_patch: credential.
+ * write/edit/patch/apply_patch: credential + write-scope (E3, ADR-2026-11-24).
  * read/grep:             credential (hook_source="opencode" enables path check).
  * webfetch/websearch:    credential (URL/query and body may carry secrets; F6, ML-5I2).
  * Other tools: pass through without any call.
+ *
+ * @param {string}      tool       — OpenCode tool ID
+ * @param {object}      args       — tool args
+ * @param {string}      projectDir — project root
+ * @param {string|null} agentID    — agent_id for subagent payloads; null for main session
+ * @param {string|null} agentType  — agent_type; null when absent
  */
-function checkTools(tool, args, projectDir) {
+function checkTools(tool, args, projectDir, agentID, agentType) {
   // Self-protection D4 — must run BEFORE the guard to fail fast
   selfProtect(tool, args, projectDir)
 
@@ -658,6 +776,23 @@ function checkTools(tool, args, projectDir) {
     runGuard("git-branch", tool, args, projectDir)
   } else if (FILE_WRITE_TOOLS.has(tool)) {
     runGuard("credential", tool, args, projectDir)
+    // write-scope (E3, ADR-2026-11-24): called after credential, with pre-resolved agent context.
+    if (tool === "patch" || tool === "apply_patch") {
+      checkWriteScopeForPatch(args, projectDir, agentID, agentType)
+    } else {
+      // write → "Write", edit → "Edit" (PascalCase mapping for writeScopeWriteTools)
+      var pascalName = tool === "write" ? "Write" : "Edit"
+      var filePath = args.filePath
+        ? nodePath.resolve(projectDir, args.filePath)
+        : (args.path ? nodePath.resolve(projectDir, args.path) : null)
+      if (filePath) {
+        runWriteScope(pascalName, filePath, projectDir, agentID, agentType)
+      } else if (agentID != null) {
+        // Fail-closed (D3): subagent write/edit without a resolvable path is denied.
+        // Main session (agentID == null) keeps the previous permissive behaviour.
+        throw new Error("trackfw guard write-scope: write target path absent")
+      }
+    }
   } else if (FILE_READ_TOOLS.has(tool)) {
     runGuard("credential", tool, args, projectDir)
   } else if (WEBFETCH_TOOLS.has(tool)) {
@@ -669,24 +804,106 @@ function checkTools(tool, args, projectDir) {
 module.exports = {
   id: "trackfw.guard",
 
-  // V2 (OpenCode 2.x) — setup(ctx) called by the V2 loader
-  // ctx.location.project.directory = project root (confirmed in packages/plugin/src/promise/plugin.ts@v2.3.0)
+  // V2 (OpenCode 2.x) — setup(ctx) called by the V2 loader.
+  // ctx.location.project.directory = project root
+  //   (confirmed: packages/plugin/src/promise/plugin.ts@v2.3.0)
+  // ctx.session is SessionDomain = Pick<SessionApi, ..., "get", ...>
+  //   (packages/plugin/src/promise/session.ts@v2.3.2:220-240)
+  //   SessionApi = Client["session"] (packages/client/src/promise/api.ts:25)
+  //   get(input: SessionGetInput): Promise<SessionInfo>
+  //   SessionGetInput = { readonly sessionID: string }
+  //   SessionInfo.parentID?: SessionID; SessionInfo.fork?: { sessionID, boundary }
+  //   (packages/client/src/promise/generated/types.ts@v2.3.2)
+  // event.sessionID and event.agent confirmed in
+  //   packages/plugin/src/promise/tool.ts@v2.3.2 ToolHooks["execute.before"]
+  //
+  // Subagent predicate (E5, ADR-2026-11-24):
+  //   sub = s == null || (s.parentID != null && s.fork == null)
+  //   Fork has parentID != null AND fork != null → not treated as subagent (V2 only).
+  //   Fail-closed: query throws or s == null → sub = true.
+  //   Sentinel: when sub=true and event.sessionID is empty/absent, use
+  //   "opencode-unknown-session" to ensure agent_id is a non-empty string.
+  //
+  // Session lookup is LAZY — only inside the FILE_WRITE_TOOLS branch, after credential.
+  // Shell, read and webfetch run synchronously with no session query.
   setup: async function setup(ctx) {
     var projectDir = ctx.location.project.directory
-    await ctx.tool.hook("execute.before", function(event) {
-      checkTools(event.tool, event.input || {}, projectDir)
+    await ctx.tool.hook("execute.before", async function(event) {
+      var tool = event.tool
+      var args = event.input || {}
+
+      // Session lookup only for file-write tools (lazy — avoids latency for other tool types)
+      var agentID = null
+      var agentType = null
+      if (FILE_WRITE_TOOLS.has(tool)) {
+        // try/catch wraps ONLY the session query. write-scope denies (thrown below in
+        // checkTools → runWriteScope) are NOT inside this try/catch so they propagate normally.
+        try {
+          var s = await ctx.session.get({ sessionID: event.sessionID })
+          var isSubagent = s == null || (s.parentID != null && s.fork == null)
+          if (isSubagent) {
+            agentID = event.sessionID || "opencode-unknown-session"
+            agentType = event.agent || null
+          }
+        } catch (e) {
+          // fail-closed: treat as subagent
+          agentID = event.sessionID || "opencode-unknown-session"
+          agentType = event.agent || null
+        }
+      }
+
+      checkTools(tool, args, projectDir, agentID, agentType)
     })
   },
 
-  // V1 (OpenCode 1.x) — server({directory, worktree}) called by the V1 loader
-  // worktree = git root of the project (where trackfw.yaml is)
+  // V1 (OpenCode 1.x) — server({directory, worktree, client}) called by the V1 loader.
+  // worktree = git root of the project (where trackfw.yaml is).
+  // client = ReturnType<typeof createOpencodeClient> (packages/plugin/src/index.ts@v1.19.5:56-66)
+  //   client.session = Session class (HeyAPI)
+  //   Session.get(options: Options<SessionGetData>): Promise<{data: Session, error}>
+  //   SessionGetData = { path: { id: string } } (packages/sdk/js/src/gen/types.gen.ts@v1.19.5)
+  //   Session.parentID?: string; NO fork field (fork === parentID in V1 — Rd-8: fork treated as subagent)
+  //
+  // Fail-closed: missing client/client.session, missing res.data, non-null res.error, or thrown exception → sub=true.
+  // No agentType for V1 (no agent field in hook input) — only frozen-path check applies.
   server: async function server(input) {
     var worktree = input.worktree
     var directory = input.directory
+    var client = input.client
     var projectDir = worktree || directory
     return {
       "tool.execute.before": async function(hookInput, hookOutput) {
-        checkTools(hookInput.tool, hookOutput.args || {}, projectDir)
+        var tool = hookInput.tool
+        var args = hookOutput.args || {}
+
+        // Session lookup only for file-write tools (lazy, V1 path)
+        var agentID = null
+        var agentType = null
+        if (FILE_WRITE_TOOLS.has(tool)) {
+          if (!client || !client.session) {
+            // No client provided (e.g. V1 loader that pre-dates client injection)
+            // → fail-closed: treat as subagent so frozen-path guard still applies.
+            agentID = hookInput.sessionID || "opencode-unknown-session"
+            // agentType stays null — V1 has no agent field (Rd-8)
+          } else {
+            // try/catch wraps only the session query (not write-scope denies).
+            try {
+              var res = await client.session.get({ path: { id: hookInput.sessionID } })
+              var sess = (res && res.data) ? res.data : null
+              var isSubagent = !sess || !!res.error || sess.parentID != null
+              if (isSubagent) {
+                agentID = hookInput.sessionID || "opencode-unknown-session"
+                // V1 Session has no agent field and no fork — no lease, frozen-path only (Rd-8)
+                agentType = null
+              }
+            } catch (e) {
+              agentID = hookInput.sessionID || "opencode-unknown-session"
+              agentType = null
+            }
+          }
+        }
+
+        checkTools(tool, args, projectDir, agentID, agentType)
       },
     }
   },

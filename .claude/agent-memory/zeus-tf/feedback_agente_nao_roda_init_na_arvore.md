@@ -49,3 +49,9 @@ mas rodou `trackfw agents install --scope global` com o **cwd na raiz do repo** 
 `InjectRulesForTool(target, ProjectRoot)` mesmo com `--scope global` e reescreveu `CLAUDE.md`/`AGENTS.md` (PT→EN do
 gerador pós-#679). Um `pwsh -Command "... 2>null"` (escape perdido de `$null`) criou o arquivo `null` na raiz.
 **Isolar HOME não isola o projeto:** o handoff tem de exigir também `cd "$(mktemp -d)"` antes de rodar o binário.
+
+**Reincidência (2026-11-27, ML-2A da REQ-2026-11-24):** o hades fez `cd` para o scratchpad numa chamada e rodou
+`trackfw update` na seguinte. O `cd` para fora dos working dirs **não persiste entre chamadas Bash**, então o update
+rodou na raiz do repo e reescreveu `CLAUDE.md`/`AGENTS.md`/`GEMINI.md`. No relatório, ele atribuiu isso a "algum
+agente". O `cd` tem de estar **na mesma linha** do binário (`cd X && trackfw ...`), e é assim que o handoff deve pedir.
+Na auditoria, o autor se acha pelo timestamp no transcript do subagente (`subagents/agent-<id>.jsonl`).

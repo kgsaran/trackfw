@@ -106,7 +106,7 @@ func TestGuardWriteScope_InvalidJSON_Deny(t *testing.T) {
 }
 
 // TestGuardWriteScope_NonWriteTool_Allow asserts that a non-write tool_name → exit 0.
-// Asserts: contract item 2 — tool_name outside Write|Edit|NotebookEdit → allow.
+// Asserts: contract item 2 — tool_name outside Write|Edit|MultiEdit|NotebookEdit → allow.
 func TestGuardWriteScope_NonWriteTool_Allow(t *testing.T) {
 	payload := `{"tool_name":"Bash","tool_input":{"command":"rm -rf /"}}`
 	rc, stderr := writeScopeExitCode(t, payload)
@@ -116,7 +116,7 @@ func TestGuardWriteScope_NonWriteTool_Allow(t *testing.T) {
 }
 
 // TestGuardWriteScope_ReadTool_Allow asserts Read tool → exit 0.
-// Asserts: contract item 2 — tool_name outside Write|Edit|NotebookEdit → allow.
+// Asserts: contract item 2 — tool_name outside Write|Edit|MultiEdit|NotebookEdit → allow.
 func TestGuardWriteScope_ReadTool_Allow(t *testing.T) {
 	payload := `{"tool_name":"Read","tool_input":{"file_path":"/etc/passwd"}}`
 	rc, stderr := writeScopeExitCode(t, payload)
@@ -706,5 +706,173 @@ func TestGuardWriteScope_D4_RealClaudePayload(t *testing.T) {
 	rc, stderr := writeScopeExitCode(t, string(payloadBytes))
 	if rc != 0 {
 		t.Fatalf("real Claude Code payload (subagent, within allow): want exit 0, got %d (stderr=%q)", rc, stderr)
+	}
+}
+
+// TestGuardWriteScope_MultiEdit_FrozenPath_Deny asserts that a subagent MultiEdit targeting
+// a frozen path exits 2 (deny).
+//
+// Reconciliation (E1 / REQ-2026-11-24): MultiEdit is now in writeScopeWriteTools; a subagent
+// MultiEdit targeting a frozen path must be denied — if MultiEdit were absent from the map,
+// this test would exit 0 instead of 2.
+//
+// Asserts E1 (REQ-2026-11-24): MultiEdit added to writeScopeWriteTools; frozen-path subagent
+// deny arm fails on HEAD (MultiEdit not recognised → allow).
+func TestGuardWriteScope_MultiEdit_FrozenPath_Deny(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "trackfw.yaml"), []byte(""), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// trackfw.yaml is frozen for subagents; use it as the frozen target.
+	// Denial occurs via D1 (Step 5d, hasTrackfwYAMLComponent). This arm covers D1 coverage.
+	target := filepath.Join(dir, "trackfw.yaml")
+	payload := map[string]interface{}{
+		"tool_name": "MultiEdit",
+		"tool_input": map[string]interface{}{
+			"file_path": target,
+			"edits": []map[string]interface{}{
+				{"old_string": "old", "new_string": "new", "replace_all": false},
+			},
+		},
+		"agent_id": "apolo-tf",
+	}
+	b, _ := json.Marshal(payload)
+	rc, stderr := writeScopeExitCode(t, string(b))
+	if rc != 2 {
+		t.Fatalf("MultiEdit on trackfw.yaml (subagent, D1): want exit 2 (deny), got %d (stderr=%q)", rc, stderr)
+	}
+	if stderr == "" {
+		t.Fatal("MultiEdit trackfw.yaml deny: want non-empty stderr reason, got empty")
+	}
+
+	// B2 (ML-2C REQ-2026-11-24): .claude/settings.json arm — denial via Step 10 (frozenHit),
+	// not D1. The frozen-path message must contain "is a frozen path", confirming the guard
+	// traversed writeScopeSubagentFrozenRelPaths (Step 10) and not the D1 component check.
+	if err := os.MkdirAll(filepath.Join(dir, ".claude"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, ".claude", "settings.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	settingsTarget := filepath.Join(dir, ".claude", "settings.json")
+	payloadB2 := map[string]interface{}{
+		"tool_name": "MultiEdit",
+		"tool_input": map[string]interface{}{
+			"file_path": settingsTarget,
+			"edits": []map[string]interface{}{
+				{"old_string": "old", "new_string": "new", "replace_all": false},
+			},
+		},
+		"agent_id": "apolo-tf",
+	}
+	b2, _ := json.Marshal(payloadB2)
+	rc2, stderr2 := writeScopeExitCode(t, string(b2))
+	if rc2 != 2 {
+		t.Fatalf("MultiEdit on .claude/settings.json (subagent, frozenHit): want exit 2 (deny), got %d (stderr=%q)", rc2, stderr2)
+	}
+	if !strings.Contains(stderr2, "is a frozen path") {
+		t.Fatalf("MultiEdit .claude/settings.json deny: want stderr containing %q, got %q", "is a frozen path", stderr2)
+	}
+}
+
+// TestGuardWriteScope_MultiEdit_FreePath_Allow asserts that a subagent MultiEdit targeting
+// a non-frozen path exits 0 (allow).
+//
+// Reconciliation (E1 contra-braço / REQ-2026-11-24): MultiEdit on a free path must not be
+// blocked — confirms the guard does not over-block; passes on HEAD only by wrong reason
+// (MultiEdit not in map → trivial allow), passes after fix for the right reason (free path).
+//
+// Asserts E1 contra-braço: MultiEdit on a non-frozen path always exits 0.
+func TestGuardWriteScope_MultiEdit_FreePath_Allow(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "trackfw.yaml"), []byte(""), 0600); err != nil {
+		t.Fatal(err)
+	}
+	srcDir := filepath.Join(dir, "src")
+	if err := os.MkdirAll(srcDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(srcDir, "main.go")
+	if err := os.WriteFile(target, []byte("package main\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	payload := map[string]interface{}{
+		"tool_name": "MultiEdit",
+		"tool_input": map[string]interface{}{
+			"file_path": target,
+			"edits": []map[string]interface{}{
+				{"old_string": "package main", "new_string": "package main\n// updated", "replace_all": false},
+			},
+		},
+		"agent_id": "apolo-tf",
+	}
+	b, _ := json.Marshal(payload)
+	rc, stderr := writeScopeExitCode(t, string(b))
+	if rc != 0 {
+		t.Fatalf("MultiEdit on free path (subagent): want exit 0 (allow), got %d (stderr=%q)", rc, stderr)
+	}
+}
+
+// TestGuardWriteScope_NotebookRead_FrozenPath_Allow asserts that a tool_name not in
+// writeScopeWriteTools (e.g. "NotebookRead") on a frozen path exits 0 (allow).
+//
+// Reconciliation (E1 contra-braço / REQ-2026-11-24): only the exact tool names
+// Write|Edit|MultiEdit|NotebookEdit are matched; a similarly-named tool that is not in the
+// set must pass through — confirms matching is by exact key, not substring.
+//
+// Asserts E1 contra-braço: NotebookRead (not in writeScopeWriteTools) on any path exits 0.
+func TestGuardWriteScope_NotebookRead_FrozenPath_Allow(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "trackfw.yaml"), []byte(""), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// trackfw.yaml is frozen for subagents, but tool_name "NotebookRead" is not in the write set.
+	target := filepath.Join(dir, "trackfw.yaml")
+	payload := map[string]interface{}{
+		"tool_name":  "NotebookRead",
+		"tool_input": map[string]string{"file_path": target},
+		"agent_id":   "apolo-tf",
+	}
+	b, _ := json.Marshal(payload)
+	rc, stderr := writeScopeExitCode(t, string(b))
+	if rc != 0 {
+		t.Fatalf("NotebookRead (not in write set) on frozen path: want exit 0 (allow), got %d (stderr=%q)", rc, stderr)
+	}
+}
+
+// TestGuardWriteScope_Read_FrozenPath_Allow asserts that tool_name "Read" on a
+// frozen path exits 0 (allow), just as NotebookRead does.
+//
+// Reconciliation (E1 contra-braço / REQ-2026-11-24): only the exact tool names
+// Write|Edit|MultiEdit|NotebookEdit are matched; "Read" is not in the set and
+// must pass through — confirms the guard does not accidentally block read operations
+// via prefix or substring match (e.g. "Read" is not a prefix of "Write").
+//
+// Unlike TestGuardWriteScope_ReadTool_Allow (line 120, no agent_id, non-frozen
+// target /etc/passwd), this test exercises the subagent path with agent_id present
+// and a frozen path (trackfw.yaml). This test passes on HEAD too; it is an
+// anti-over-block arm that asserts the exact-match property of writeScopeWriteTools.
+//
+// Asserts E1 contra-braço: Read (not in writeScopeWriteTools) on any path exits 0.
+func TestGuardWriteScope_Read_FrozenPath_Allow(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "trackfw.yaml"), []byte(""), 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// trackfw.yaml is frozen for subagents, but tool_name "Read" is not in the write set.
+	target := filepath.Join(dir, "trackfw.yaml")
+	payload := map[string]interface{}{
+		"tool_name":  "Read",
+		"tool_input": map[string]string{"file_path": target},
+		"agent_id":   "apolo-tf",
+	}
+	b, _ := json.Marshal(payload)
+	rc, stderr := writeScopeExitCode(t, string(b))
+	if rc != 0 {
+		t.Fatalf("Read (not in write set) on frozen path: want exit 0 (allow), got %d (stderr=%q)", rc, stderr)
 	}
 }

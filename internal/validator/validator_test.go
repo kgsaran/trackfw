@@ -34,9 +34,9 @@ func writeWriteScopeSettings(t *testing.T, dir string) {
 	settings := map[string]interface{}{
 		"hooks": map[string]interface{}{
 			"PreToolUse": []interface{}{
-				// write_scope_not_wired rule (ML-3A)
+				// write_scope_not_wired rule (ML-3A / E1 REQ-2026-11-24)
 				map[string]interface{}{
-					"matcher": "Write|Edit|NotebookEdit",
+					"matcher": "Write|Edit|MultiEdit|NotebookEdit",
 					"hooks": []interface{}{
 						map[string]interface{}{
 							"type":    "command",
@@ -44,7 +44,7 @@ func writeWriteScopeSettings(t *testing.T, dir string) {
 						},
 					},
 				},
-				// credential_guard_presence_warning rule (D17) — Bash|PowerShell, Read, Write|Edit
+				// credential_guard_presence_warning rule (D17 / E2 REQ-2026-11-24) — Bash|PowerShell, Read, Write|Edit|MultiEdit|NotebookEdit
 				map[string]interface{}{
 					"matcher": "Bash|PowerShell",
 					"hooks": []interface{}{
@@ -58,7 +58,7 @@ func writeWriteScopeSettings(t *testing.T, dir string) {
 					},
 				},
 				map[string]interface{}{
-					"matcher": "Write|Edit",
+					"matcher": "Write|Edit|MultiEdit|NotebookEdit",
 					"hooks": []interface{}{
 						map[string]interface{}{"type": "command", "command": credCmd},
 					},

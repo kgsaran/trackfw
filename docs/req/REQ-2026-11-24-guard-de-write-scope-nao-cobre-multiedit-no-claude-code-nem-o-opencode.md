@@ -3,7 +3,7 @@ status: Open
 date: 2026-11-24
 author: "zeus-tf (decisão do KG em 2026-11-24)"
 adr: "docs/adr/ADR-2026-11-24-guards-resolvem-trackfw-yaml-de-forma-monotonica-subagente-nao-cria-raiz-nem-afrouxa-regra.md"
-roadmap: "docs/roadmaps/backlog/ROADMAP-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-code-nem-o-opencode.md"
+roadmap: "docs/roadmaps/wip/ROADMAP-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-code-nem-o-opencode.md"
 ---
 
 # REQ: Guard de write-scope não cobre MultiEdit no Claude Code nem o OpenCode
@@ -50,4 +50,4 @@ ADR: docs/adr/ADR-2026-11-24-guards-resolvem-trackfw-yaml-de-forma-monotonica-su
 
 ## Linked Roadmap
 <!-- Reference the roadmap that implements this requirement -->
-Roadmap: docs/roadmaps/backlog/ROADMAP-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-code-nem-o-opencode.md
+Roadmap: docs/roadmaps/wip/ROADMAP-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-code-nem-o-opencode.md
