@@ -235,7 +235,7 @@ func TestADRPrefixE2E_AC2_ThreeArms(t *testing.T) {
 // ─── Test 2: AC3 — lowercase prefix counts ───────────────────────────────────
 //
 // Reconciliation sentence: the test affirms that adr-001-x.md (lowercase adr- prefix)
-// is identified as an ADR by isADRFileName (strings.ToUpper(name) → "ADR-…"), so the
+// is identified as an ADR by IsADRFileName (strings.ToUpper(name) → "ADR-…"), so the
 // criterion is case-insensitive and lowercase names are not silently dropped.
 //
 // Counter-arm (old binary): any .md counts, so adr-001-x.md was already counted.

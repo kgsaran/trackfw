@@ -419,7 +419,7 @@ func TestFileHandler_GlobalADR_IntraSubdirTraversal404(t *testing.T) {
 // the target is inside the containment root.
 //
 // Conclusion: M-05 (ADR-2026-12-08) — the resolved target must be a regular file whose
-// basename passes isADRBasename; this prevents intra-root symlink escalation when home is root.
+// basename passes validator.IsADRFileName; this prevents intra-root symlink escalation when home is root.
 func TestFileHandler_GlobalADR_M05_HomeAsRootIntraSymlinkBlocked(t *testing.T) {
 	homeDir := t.TempDir()
 	setFakeHome(t, homeDir)

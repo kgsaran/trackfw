@@ -150,14 +150,6 @@ func filePathAllowed(absPath string, allowedDirs []string) bool {
 	return false
 }
 
-// isADRBasename reports whether name is a valid ADR filename: it must have the
-// "ADR-" prefix (case-insensitive) and a ".md" suffix.  This mirrors the
-// predicate used by validator.isADRFileName (not exported); if that predicate
-// changes, this copy must be updated.
-func isADRBasename(name string) bool {
-	return strings.HasPrefix(strings.ToUpper(name), "ADR-") && strings.HasSuffix(name, ".md")
-}
-
 // serveGlobalADR handles requests for ADR files whose compressed id begins with "~/".
 //
 // D2 (ADR-2026-12-08) contract:
@@ -168,7 +160,7 @@ func isADRBasename(name string) bool {
 //  4. EvalSymlinks(lexicalPath) must be physically contained in EvalSymlinks(adrDir).
 //     This rejects symlinks pointing outside the adr dir (e.g. ADR-x.md → ~/.ssh/id_rsa).
 //  5. M-05 defence: the resolved (real) path must be a regular file whose basename
-//     passes isADRBasename.  This prevents serving a symlink like ADR-escape.md → .ssh/id_rsa
+//     passes validator.IsADRFileName.  This prevents serving a symlink like ADR-escape.md → .ssh/id_rsa
 //     when adr_dirs = [~] (home as root), where the intra-home target passes containment.
 //  6. All failure paths return 404 "not found" to avoid leaking filesystem structure.
 //
@@ -211,7 +203,7 @@ func serveGlobalADR(w http.ResponseWriter, tildeID string, cfg config.ProjectCon
 			// (e.g. ADR-escape.md → .ssh/id_rsa when adr_dirs = [~]) from being
 			// served by exploiting the containment root being the home directory.
 			fi, err := os.Stat(realPath)
-			if err != nil || !fi.Mode().IsRegular() || !isADRBasename(filepath.Base(realPath)) {
+			if err != nil || !fi.Mode().IsRegular() || !validator.IsADRFileName(filepath.Base(realPath)) {
 				http.Error(w, "not found", http.StatusNotFound)
 				return
 			}

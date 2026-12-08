@@ -282,15 +282,23 @@ usa `os.UserHomeDir()`, que lê o `USERPROFILE`. A causa é a mesma desta REQ e 
   padrão do M1 da REQ-2026-11-24.
 
 ### ML-2D — Predicado de nome de ADR com fonte única (apolo-tf)
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Files affected:**
 - `internal/validator/validator.go`: exportar `IsADRFileName`, atualizando os usos internos;
 - `internal/validator/` em qualquer outro arquivo que chame `isADRFileName`;
 - `internal/serve/api_file.go`: remover `isADRBasename` e usar `validator.IsADRFileName`.
+- `internal/serve/api_file_test.go`, `internal/validator/validator_adr_prefix_test.go` e
+  `internal/commands/adr_prefix_e2e_test.go`: só comentários com o nome novo (os dois últimos editados pelo zeus).
 
 **Acceptance criteria:**
-- [ ] `grep -rn 'func isADRBasename\|func isADRFileName' internal/` sai vazio
-- [ ] `go test ./internal/serve/ ./internal/validator/` verde
+- [x] `grep -rn 'func isADRBasename\|func isADRFileName' internal/` sai vazio
+- [x] `go test ./internal/serve/ ./internal/validator/` verde
+
+**Auditoria (zeus):**
+- Quatro comentários ainda citavam `isADRFileName`. Corrigi os quatro: são só comentários, sem efeito em runtime.
+- `grep isADRFileName\|isADRBasename internal/` sai vazio, e nenhum script fixa o nome antigo.
+- `go test ./internal/serve/ ./internal/validator/` deu rc=0.
+- O `gofmt -l` de `validator.go` já acusava na `origin/main`, então não é efeito desta branch.
 
 **Wave gates:**
 ```bash

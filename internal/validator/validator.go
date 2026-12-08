@@ -3626,7 +3626,7 @@ func resolvePhysical(p string) string {
 
 // walkADRFilePaths retorna os caminhos completos de todos os arquivos ADR encontrados recursivamente
 // em adrDir. Critério: D1 (ADR-2026-10-02) — basename com prefixo "ADR-" (case-insensitive) e
-// sufixo ".md", arquivo regular ou symlink para arquivo regular (isADRFileName +
+// sufixo ".md", arquivo regular ou symlink para arquivo regular (IsADRFileName +
 // d.Type().IsRegular() ou os.Stat seguindo o link). Symlink para diretório e link quebrado não contam.
 func walkADRFilePaths(adrDir string) []string {
 	return walkADRFilePathsForRule("", adrDir, nil)
@@ -3673,12 +3673,12 @@ func ResolveADRFiles(cfg config.ProjectConfig) []string {
 	return files
 }
 
-// isADRFileName reports whether name (a file basename) identifies an ADR file under the
+// IsADRFileName reports whether name (a file basename) identifies an ADR file under the
 // criterion of D1 (ADR-2026-10-02-o-criterio-de-identificacao-de-adr-e-o-prefixo-adr...):
 // the basename must begin with "ADR-" (without case distinction) and end with ".md".
-// Used by walkADRFilePathsForRule (the sole enumeration primitive) and by
-// validateADRFilesWithoutPrefix (rule adr_file_without_prefix, D4) as the complementary predicate.
-func isADRFileName(name string) bool {
+// This is the single source of truth for the ADR filename criterion used by the validator
+// (walkADRFilePathsForRule, validateADRFilesWithoutPrefix) and by trackfw serve (api_file.go).
+func IsADRFileName(name string) bool {
 	return strings.HasPrefix(strings.ToUpper(name), "ADR-") && strings.HasSuffix(name, ".md")
 }
 
@@ -3710,7 +3710,7 @@ func walkADRFilePathsForRule(rule, adrDir string, msgs *[]string) []string {
 			}
 			return nil
 		}
-		// D1 (ADR-2026-10-02): basename must match isADRFileName and the entry must
+		// D1 (ADR-2026-10-02): basename must match IsADRFileName and the entry must
 		// resolve to a regular file. Three situations:
 		//   1. Regular file (not a symlink): d.Type().IsRegular() is true → counts.
 		//   2. Symlink to a regular file: d.Type() has ModeSymlink set; os.Stat follows
@@ -3718,7 +3718,7 @@ func walkADRFilePathsForRule(rule, adrDir string, msgs *[]string) []string {
 		//      (os.Open → f.Stat) also follows the link, so the content is readable.
 		//   3. Symlink to a directory, or broken symlink: os.Stat returns a directory
 		//      Mode or an error, respectively → does NOT count (A3 of Wave 0).
-		if !isADRFileName(filepath.Base(path)) {
+		if !IsADRFileName(filepath.Base(path)) {
 			return nil
 		}
 		if !isRegularOrLinkToRegular(path, d) {
@@ -3732,7 +3732,7 @@ func walkADRFilePathsForRule(rule, adrDir string, msgs *[]string) []string {
 
 // validateADRFilesWithoutPrefix implements rule "adr_file_without_prefix" (D4,
 // ADR-2026-10-02): for each regular .md in adr_dirs whose basename does NOT satisfy
-// isADRFileName (i.e. no ADR- prefix) and whose content has a resolvable status via
+// IsADRFileName (i.e. no ADR- prefix) and whose content has a resolvable status via
 // resolveAdrStatus (frontmatter status: or | Status: header line), emit a warning.
 // The warning names the file and suggests renaming to ADR-<...>.md.
 // Files without any recognisable status (README.md, NOTAS.md without frontmatter)
@@ -3755,7 +3755,7 @@ func validateADRFilesWithoutPrefix() ([]string, error) {
 			if !strings.HasSuffix(name, ".md") {
 				return nil
 			}
-			if isADRFileName(name) {
+			if IsADRFileName(name) {
 				return nil // ADR-prefixed: not the concern of this rule
 			}
 			key, kerr := filepath.Abs(path)
@@ -3782,7 +3782,7 @@ func validateADRFilesWithoutPrefix() ([]string, error) {
 	return warnings, nil
 }
 
-// walkADRFiles retorna basenames de todos os arquivos ADR (critério isADRFileName, arquivo regular ou symlink para arquivo regular) encontrados recursivamente em adrDir.
+// walkADRFiles retorna basenames de todos os arquivos ADR (critério IsADRFileName, arquivo regular ou symlink para arquivo regular) encontrados recursivamente em adrDir.
 func walkADRFiles(adrDir string) []string {
 	paths := walkADRFilePaths(adrDir)
 	var names []string
@@ -5075,7 +5075,7 @@ func validateADRReqHasContent() ([]string, error) {
 				return nil
 			}
 			name := filepath.Base(path)
-			if !isADRFileName(name) {
+			if !IsADRFileName(name) {
 				return nil // not an ADR
 			}
 			abs, kerr := filepath.Abs(path)
