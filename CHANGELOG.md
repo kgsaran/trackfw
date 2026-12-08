@@ -7,6 +7,26 @@ e este projeto adere a [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [11.9.2] - 2026-12-08
+
+Duas correções. Os guards de escrita passam a cobrir o `MultiEdit` do Claude Code e o OpenCode. E um repositório novo ganha uma rota governada até a primeira `main` publicada.
+
+### Breaking Changes
+
+Nenhum comando ou flag muda. Para receber o matcher novo dos hooks, rode `trackfw update`. Enquanto o matcher antigo estiver lá, o `trackfw validate` avisa com `has outdated matcher`.
+
+### Fixed
+
+- **`MultiEdit` no Claude Code:** o guard de write-scope e o guard de credencial não interceptavam o `MultiEdit`. O matcher dos dois passa a ser `Write|Edit|MultiEdit|NotebookEdit`. O guard de credencial também cobre agora o `NotebookEdit`. O `trackfw update` migra os matchers antigos sem deixar guard duplicado (#707, #713).
+- **Write-scope no OpenCode:** o plugin `trackfw-guard.js` passa a aplicar o write-scope em `write`, `edit`, `patch` e `apply_patch`.
+  - Cada alvo do patch é verificado, inclusive as formas que o `git apply -pN` re-enraíza.
+  - O plugin identifica subagente no OpenCode 2.x e no 1.x. Se não conseguir identificar a sessão, trata a chamada como subagente (#707, #713).
+- **Repositório novo** (#711):
+  - Numa pasta sem git, o `trackfw init` roda `git init -b main`.
+  - O `trackfw commit` aceita o primeiro commit na `main`.
+  - O `trackfw push` publica a branch padrão uma única vez, e só para um remoto vazio.
+  - O guard nega os atalhos que contornariam esse fluxo: `gh repo create --push`, o `--orphan` de `switch`, `checkout` e `worktree`, e o `symbolic-ref` de escrita.
+
 ## [11.9.1] - 2026-11-25
 
 Correções de segurança nos guards e duas correções relatadas por consumidor da v11.9.0.
