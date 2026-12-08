@@ -1,14 +1,14 @@
 ---
-status: Open
+status: Done
 date: 2026-11-24
 author: "zeus-tf (decisão do KG em 2026-11-24)"
 adr: "docs/adr/ADR-2026-11-24-guards-resolvem-trackfw-yaml-de-forma-monotonica-subagente-nao-cria-raiz-nem-afrouxa-regra.md"
-roadmap: "docs/roadmaps/wip/ROADMAP-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-code-nem-o-opencode.md"
+roadmap: "docs/roadmaps/done/ROADMAP-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-code-nem-o-opencode.md"
 ---
 
 # REQ: Guard de write-scope não cobre MultiEdit no Claude Code nem o OpenCode
 
-> Date: 2026-11-24 | Status: Open
+> Date: 2026-11-24 | Status: Done
 | Linear Issue: 
 | Jira Issue: 
 
@@ -27,14 +27,14 @@ Varredura em 2026-11-24: nenhuma issue aberta com o mesmo mecanismo. A REQ-2026-
 está Done e não cobre o write-scope.
 
 ## Acceptance Criteria
-- [ ] O matcher do write-scope inclui `MultiEdit` sempre, sem esperar prova de emissão, com teste de braço (antes rc=0,
+- [x] O matcher do write-scope inclui `MultiEdit` sempre, sem esperar prova de emissão, com teste de braço (antes rc=0,
       depois rc=2) e contra-braço. Motivo (#707, Claude Code 2.1.319): a camada de permissão reconhece o nome, mesmo
       sem a ferramenta ter sido oferecida ao modelo; incluir custa zero, e o #528 mostrou o preço de um nome ausente.
       Quando houver um emissor real, o payload é registrado.
-- [ ] O OpenCode recebe o write-scope pelo plugin existente, cobrindo `write`, `edit` e `patch`/`apply_patch`, com os
+- [x] O OpenCode recebe o write-scope pelo plugin existente, cobrindo `write`, `edit` e `patch`/`apply_patch`, com os
       caminhos extraídos do patch pela mesma regra do guard de credencial. Cada vetor do AC1 da Wave 0 da
       REQ-2026-11-23 é aplicável ao OpenCode, com braço e contra-braço.
-- [ ] `docs/cli-parity.md` e o ADR-2026-11-24 deixam de listar R-5 e R-6 como residuais.
+- [x] `docs/cli-parity.md` e o ADR-2026-11-24 deixam de listar R-5 e R-6 como residuais.
 
 ## Negative scope
 - Não trata escrita por shell (Bash), que é o residual do ADR-2026-10-23 e outra causa.
@@ -50,4 +50,4 @@ ADR: docs/adr/ADR-2026-11-24-guards-resolvem-trackfw-yaml-de-forma-monotonica-su
 
 ## Linked Roadmap
 <!-- Reference the roadmap that implements this requirement -->
-Roadmap: docs/roadmaps/wip/ROADMAP-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-code-nem-o-opencode.md
+Roadmap: docs/roadmaps/done/ROADMAP-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-code-nem-o-opencode.md

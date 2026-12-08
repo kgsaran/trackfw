@@ -1,5 +1,5 @@
 ---
-status: wip
+status: done
 date: 2026-11-24
 req: "docs/req/REQ-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-code-nem-o-opencode.md"
 squad: ""
@@ -7,7 +7,7 @@ squad: ""
 
 # Roadmap: Guard de write-scope não cobre MultiEdit no Claude Code nem o OpenCode
 
-> Created: 2026-11-24 | Status: wip
+> Created: 2026-11-24 | Status: done
 
 ## Context
 <!-- Derived from REQ: REQ-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-code-nem-o-opencode.md -->
@@ -15,11 +15,11 @@ REQ: docs/req/REQ-2026-11-24-guard-de-write-scope-nao-cobre-multiedit-no-claude-
 
 ## Acceptance Criteria
 <!-- Consolidated criteria for this roadmap. Detail per ML in the waves below. -->
-- [ ] `MultiEdit` entra em todo matcher de escrita do Claude Code que o trackfw gera ou valida (write-scope e guard de
+- [x] `MultiEdit` entra em todo matcher de escrita do Claude Code que o trackfw gera ou valida (write-scope e guard de
       credencial), com braço (antes rc=0, depois rc=2) e contra-braço
-- [ ] o OpenCode recebe o write-scope pelo plugin existente (`write`, `edit`, `patch`/`apply_patch`), com braço e
+- [x] o OpenCode recebe o write-scope pelo plugin existente (`write`, `edit`, `patch`/`apply_patch`), com braço e
       contra-braço para cada vetor aplicável do AC1 da Wave 0 da REQ-2026-11-23
-- [ ] `docs/cli-parity.md` e o ADR-2026-11-24 deixam de listar R-5 e R-6 como residuais
+- [x] `docs/cli-parity.md` e o ADR-2026-11-24 deixam de listar R-5 e R-6 como residuais
 
 ## Status Legend
 ⬜ Pending · 🔄 In progress · ✅ Done · ❌ Blocked
