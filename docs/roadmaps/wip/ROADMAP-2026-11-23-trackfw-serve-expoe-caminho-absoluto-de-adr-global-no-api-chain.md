@@ -36,7 +36,7 @@ isolado.
 > Dependencies: none. Blocks all implementation.
 
 ### ML-0A — Threat model (hades-tf)
-**Status:** ⬜ Pending
+**Status:** ✅ Done
 **Files affected:** `docs/seguranca/2026-12-08-wave0-serve-caminho-absoluto.md` (novo)
 **Actions:**
 1. **Enumeração.** Liste todo sítio do `serve` que emite caminho de arquivo para o cliente:
@@ -70,9 +70,19 @@ isolado.
 `trackfw init`/`update` fora de `mktemp -d`; qualquer escrita git; editar o roadmap; rodar o barrier.
 
 **Acceptance criteria:**
-- [ ] as cinco seções respondidas com evidência medida ou citada
-- [ ] o canário aparece medido em cada endpoint, com o rc e o trecho da resposta
-- [ ] nenhuma linha de implementação escrita
+- [x] as cinco seções respondidas com evidência medida ou citada
+- [x] o canário aparece medido em cada endpoint, com o rc e o trecho da resposta
+- [x] nenhuma linha de implementação escrita
+
+**Auditoria (zeus):**
+- **Vazamento:** está só no `/api/chain`, em `nodes[].id` e `edges[].from`, e em `edges[].to` quando o frontmatter tem
+  caminho absoluto literal. Tirar só o `~` não basta: o caminho absoluto sem `~` também vaza.
+- **SRI:** a causa é outra, medida e conferida. São 4 de 5 scripts com `integrity=`. Só o Tailwind fica sem, de propósito,
+  porque a URL é JIT sem versão. Isso não entra nesta REQ.
+- **CORS `*` (R1/R4):** conferido em `api_board.go:269`, aplicado nos 5 handlers. O painel usa `fetch` relativo, de
+  mesma origem, então não depende disso. Não há validação do cabeçalho `Host` por requisição: o `isValidHost` valida
+  só o `--host` do bind. A decisão de escopo está com o KG.
+- **Correção de premissa do handoff:** o `serve` do Go não abre navegador e não tem `--no-open`.
 
 **Wave gates:**
 ```bash
