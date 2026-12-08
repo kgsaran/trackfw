@@ -186,7 +186,43 @@ go test ./internal/integrations/ ./internal/winskips/ ./internal/pathguard/
 ```
 
 ## Wave 2 — Revisão independente
-> Dependencies: Wave 1. Red team (hades-tf) e revisão de qualidade (hefesto-tf).
+> Dependencies: Wave 1 completa.
+> ML-2A e ML-2B escrevem arquivos distintos e rodam em paralelo. O red team mede um binário fixado, copiado antes do
+> despacho, porque as mutações do ML-2B alteram a árvore.
+
+### ML-2A — Red team (hades-tf)
+**Status:** 🔄 In progress
+**Files affected:** `docs/seguranca/2026-12-08-red-team-serve-caminho-e-origem.md` (novo)
+**Acceptance criteria:**
+- [ ] tentativas de contorno medidas no binário fixado, com rc por tentativa:
+  - `Host`: grafias (caixa, ponto final `localhost.`, IPv6 com zona `%`, `0x7f.1`, decimal `2130706433`, vazio, sem
+    porta, porta diferente, `localhost.evil.example`, `evil.example` com `X-Forwarded-Host`, absolute-form
+    `GET http://evil/ HTTP/1.1`);
+  - CORS: preflight `OPTIONS`;
+  - `/api/file` com `~`: `~user/`, `~//`, `~/./`, `%2e%2e`, barra invertida, NUL, caixa diferente no macOS, symlink
+    de diretório no meio do caminho, ADR global que é symlink para um ADR legítimo de outro `adr_dir`;
+  - id: home com barra final, home como symlink, `adr_dir` igual ao próprio home (`~`), home vazio no ambiente;
+  - colisão entre o id `~/...` e um caminho local de projeto que comece com `~`.
+- [ ] todo achado tem severidade e correção proposta, ou é residual declarado com o motivo
+
+### ML-2B — Revisão de qualidade (hefesto-tf)
+**Status:** 🔄 In progress
+**Files affected:** `docs/qualidade/2026-12-08-revisao-serve-caminho-e-origem.md` (novo)
+**Acceptance criteria:**
+- [ ] cada teste novo do ML-1A e do ML-1B confrontado com a frase de reconciliação do relatório, inclusive
+      `TestChainHandler_GlobalADR_BiteArm_NilHomesDoNotCompress`, que a auditoria marcou como suspeito de ser decorativo
+- [ ] mutação manual dos pontos de decisão, revertida no fim; cada uma reprova ao menos um teste:
+  - tirar o `hostGuard`;
+  - aceitar prefixo de host;
+  - tirar a compressão em `edges[].to`;
+  - tirar a contenção `EvalSymlinks`;
+  - aceitar arquivo não enumerado no ramo `~/`
+
+**Wave gates:**
+```bash
+test -f docs/seguranca/2026-12-08-red-team-serve-caminho-e-origem.md
+test -f docs/qualidade/2026-12-08-revisao-serve-caminho-e-origem.md
+```
 
 ## Wave 3 — Gate final
 > Dependencies: Wave 2, com achados corrigidos ou declarados. `make quality` com a máquina ociosa e CI verde.
