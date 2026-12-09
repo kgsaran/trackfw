@@ -102,18 +102,51 @@ func DisplayURL(host string, port int) string {
 	return fmt.Sprintf("http://%s:%d", host, port)
 }
 
-// Start registers HTTP routes and starts the server on the given host:port.
-// host defaults to "127.0.0.1" (loopback-only) at the caller (see
-// internal/commands/serve.go); an explicit non-loopback host is an opt-in
-// exposure and prints ExposureWarning to stderr before listening.
-func Start(port int, host string) error {
+// hostGuard returns a middleware that accepts requests only when the Host
+// header matches a known-safe host: any IP literal (v4 or v6), "localhost"
+// (case-insensitive), or bindHost (case-insensitive). Any other value receives
+// 403 with a fixed body ("forbidden host\n"), without echoing the Host value.
+//
+// This defeats DNS-rebinding attacks: an attacker controls a domain name that
+// resolves to 127.0.0.1, but that name is not an IP, not "localhost", and not
+// the bind host — every request the rebound page sends returns 403.
+//
+// The Host header format handled:
+//   - "host:port"  — net.SplitHostPort succeeds; IPv6 brackets removed by SplitHostPort.
+//   - "host"       — SplitHostPort fails (no port); brackets stripped manually for the
+//     rare "[ ::1 ]"-style bare host.
+func hostGuard(bindHost string, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := r.Host
+		host, _, err := net.SplitHostPort(h)
+		if err != nil {
+			// No port component — strip any IPv6 brackets.
+			host = strings.TrimSuffix(strings.TrimPrefix(h, "["), "]")
+		}
+		if net.ParseIP(host) != nil ||
+			strings.EqualFold(host, "localhost") ||
+			strings.EqualFold(host, bindHost) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = w.Write([]byte("forbidden host\n"))
+	})
+}
+
+// newMux builds and returns the HTTP route table for the trackfw serve board.
+// It is extracted from newHandler to allow the test suite to verify that the
+// bare mux has no host-filtering of its own (bite arm of TestHostGuard_*).
+func newMux(cfg config.ProjectConfig) (http.Handler, error) {
+	staticFS, err := fs.Sub(staticFiles, "static")
+	if err != nil {
+		return nil, fmt.Errorf("serve: sub FS: %w", err)
+	}
+
 	mux := http.NewServeMux()
 
 	// Serve static assets from embed.FS
-	staticFS, err := fs.Sub(staticFiles, "static")
-	if err != nil {
-		return fmt.Errorf("serve: sub FS: %w", err)
-	}
 	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.FS(staticFS))))
 
 	// Index — serve index.html for root path only
@@ -132,7 +165,6 @@ func Start(port int, host string) error {
 	})
 
 	// API endpoints
-	cfg := config.Load()
 	mux.HandleFunc("/api/board", func(w http.ResponseWriter, r *http.Request) {
 		boardHandler(w, r, cfg)
 	})
@@ -149,6 +181,31 @@ func Start(port int, host string) error {
 		attentionHandler(w, r, cfg)
 	})
 
+	return mux, nil
+}
+
+// newHandler builds the production HTTP handler: the route mux wrapped in hostGuard.
+// Extracted from Start to allow unit tests to exercise the same handler the server uses,
+// without opening a network listener.
+func newHandler(cfg config.ProjectConfig, bindHost string) (http.Handler, error) {
+	mux, err := newMux(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return hostGuard(bindHost, mux), nil
+}
+
+// Start registers HTTP routes and starts the server on the given host:port.
+// host defaults to "127.0.0.1" (loopback-only) at the caller (see
+// internal/commands/serve.go); an explicit non-loopback host is an opt-in
+// exposure and prints ExposureWarning to stderr before listening.
+func Start(port int, host string) error {
+	cfg := config.Load()
+	handler, err := newHandler(cfg, host)
+	if err != nil {
+		return err
+	}
+
 	if !IsLoopbackHost(host) {
 		fmt.Fprintln(os.Stderr, ExposureWarning(host, port))
 	}
@@ -163,5 +220,5 @@ func Start(port int, host string) error {
 	// listening while the bind is still pending or has failed.
 	fmt.Printf("trackfw serve — listening on %s\n", DisplayURL(host, port))
 	fmt.Println("Press Ctrl+C to stop.")
-	return http.Serve(ln, mux)
+	return http.Serve(ln, handler)
 }

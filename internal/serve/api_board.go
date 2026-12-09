@@ -16,17 +16,17 @@ import (
 
 // boardItem represents a single roadmap entry on the kanban board.
 type boardItem struct {
-	File           string `json:"file"`
-	Title          string `json:"title"`
-	State          string `json:"state"`
-	Agent          string `json:"agent"`
-	Path           string `json:"path"`
-	MLTotal        int    `json:"ml_total"`
-	MLDone         int    `json:"ml_done"`
-	ActiveML       string `json:"active_ml"`
-	NextML         string `json:"next_ml"`
-	MalformedWaves       int `json:"malformed_waves,omitempty"`
-	UnterminatedFenceLine int `json:"unterminated_fence_line,omitempty"`
+	File                  string `json:"file"`
+	Title                 string `json:"title"`
+	State                 string `json:"state"`
+	Agent                 string `json:"agent"`
+	Path                  string `json:"path"`
+	MLTotal               int    `json:"ml_total"`
+	MLDone                int    `json:"ml_done"`
+	ActiveML              string `json:"active_ml"`
+	NextML                string `json:"next_ml"`
+	MalformedWaves        int    `json:"malformed_waves,omitempty"`
+	UnterminatedFenceLine int    `json:"unterminated_fence_line,omitempty"`
 }
 
 // boardResponse is the JSON shape returned by GET /api/board.
@@ -39,7 +39,6 @@ var boardStates = []string{"backlog", "analyzing", "wip", "blocked", "done", "ab
 
 // boardHandler handles GET /api/board.
 func boardHandler(w http.ResponseWriter, _ *http.Request, cfg config.ProjectConfig) {
-	setCORSHeaders(w)
 	w.Header().Set("Content-Type", "application/json")
 
 	columns := make(map[string][]boardItem)
@@ -262,9 +261,4 @@ func extractTitle(path, filename string) string {
 		}
 	}
 	return strings.TrimSuffix(filename, ".md")
-}
-
-// setCORSHeaders sets the Access-Control-Allow-Origin header for local dev.
-func setCORSHeaders(w http.ResponseWriter) {
-	w.Header().Set("Access-Control-Allow-Origin", "*")
 }

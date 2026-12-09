@@ -2,8 +2,8 @@
 status: Open
 date: 2026-11-23
 author: "zeus-tf (aberta a pedido do KG em 2026-11-23)"
-adr: ""
-roadmap: "docs/roadmaps/backlog/ROADMAP-2026-11-23-trackfw-serve-expoe-caminho-absoluto-de-adr-global-no-api-chain.md"
+adr: "docs/adr/ADR-2026-12-08-trackfw-serve-nao-expoe-o-home-nem-responde-a-outra-origem-id-de-adr-global-com-til-sem-cors-e-host-validado.md"
+roadmap: "docs/roadmaps/wip/ROADMAP-2026-11-23-trackfw-serve-expoe-caminho-absoluto-de-adr-global-no-api-chain.md"
 ---
 
 # REQ: trackfw serve expõe caminho absoluto de ADR global no /api/chain
@@ -27,6 +27,9 @@ decide se isso entra aqui ou vira REQ própria, com a medição escrita.
   ou pelo basename, decisão registrada em ADR (braço e contra-braço medidos com canário)
 - [ ] O painel de cadeia continua resolvendo os vínculos entre ADR, REQ e roadmap
 - [ ] Varredura dos demais endpoints e saídas do `serve` pelo mesmo mecanismo (caminho expandido exposto)
+- [ ] Nenhuma página de outra origem lê `/api/*` do `serve`: sem `Access-Control-Allow-Origin`, e `Host` fora da lista
+  da D4 do ADR recebe 403 (escopo ampliado por decisão do KG em 2026-12-08, achado R1/R4 da Wave 0)
+- [ ] O drawer abre ADR global pelo id `~/...`, e um symlink que sai do `adr_dir` é negado
 - [ ] `make quality` rc=0 e CI verde
 
 ## Negative scope
@@ -35,11 +38,11 @@ decide se isso entra aqui ou vira REQ própria, com a medição escrita.
 
 ## Linked ADR
 <!-- Reference the ADR that governs this requirement -->
-ADR: 
+ADR: docs/adr/ADR-2026-12-08-trackfw-serve-nao-expoe-o-home-nem-responde-a-outra-origem-id-de-adr-global-com-til-sem-cors-e-host-validado.md
 
 ## Blocked by ADRs
 <!-- none -->
 
 ## Linked Roadmap
 <!-- Reference the roadmap that implements this requirement -->
-Roadmap: docs/roadmaps/backlog/ROADMAP-2026-11-23-trackfw-serve-expoe-caminho-absoluto-de-adr-global-no-api-chain.md
+Roadmap: docs/roadmaps/wip/ROADMAP-2026-11-23-trackfw-serve-expoe-caminho-absoluto-de-adr-global-no-api-chain.md

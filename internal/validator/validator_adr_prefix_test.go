@@ -13,7 +13,7 @@ package validator
 //	TestWalkADRFilePathsForRule_SymlinkDirNotEnumerated    — sabotage: old predicate (no IsRegular check)
 //	TestWalkADRFilePathsForRule_SymlinkFileEnumerated      — sabotage: ML-1C revert (d.Type().IsRegular() only, no symlink branch)
 //	TestWalkADRFilePathsForRule_SymlinkBrokenNotEnumerated — (passes with both old and new; broken link excluded by os.Stat error)
-//	TestADRFileWithoutPrefix_*                             — sabotage: remove isADRFileName guard in validateADRFilesWithoutPrefix
+//	TestADRFileWithoutPrefix_*                             — sabotage: remove IsADRFileName guard in validateADRFilesWithoutPrefix
 
 import (
 	"os"
