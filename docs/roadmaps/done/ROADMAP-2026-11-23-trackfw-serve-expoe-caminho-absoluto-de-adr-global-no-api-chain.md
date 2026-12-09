@@ -1,5 +1,5 @@
 ---
-status: wip
+status: done
 date: 2026-11-23
 req: "docs/req/REQ-2026-11-23-trackfw-serve-expoe-caminho-absoluto-de-adr-global-no-api-chain.md"
 squad: "hades-tf, apolo-tf, hefesto-tf"
@@ -7,7 +7,7 @@ squad: "hades-tf, apolo-tf, hefesto-tf"
 
 # Roadmap: trackfw serve expõe caminho absoluto de ADR global no /api/chain
 
-> Created: 2026-11-23 | Status: wip
+> Created: 2026-11-23 | Status: done
 
 ## Context
 REQ: docs/req/REQ-2026-11-23-trackfw-serve-expoe-caminho-absoluto-de-adr-global-no-api-chain.md
