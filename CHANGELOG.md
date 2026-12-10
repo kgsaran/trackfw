@@ -7,6 +7,28 @@ e este projeto adere a [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [11.9.3] - 2026-12-10
+
+Correção de segurança no `trackfw serve`. O painel deixa de expor a pasta pessoal do usuário e deixa de responder a páginas de outra origem.
+
+### Breaking Changes
+
+Nenhum comando ou flag muda. Mas o `serve` passa a validar o cabeçalho `Host`: só aceita IP, `localhost` ou o valor de `--host`. Quem abre o painel por outro nome de DNS recebe 403 e precisa passar esse nome em `--host`.
+
+### Fixed
+
+- **Pasta pessoal exposta** (#717):
+  - O `/api/chain` trazia o caminho absoluto, com o nome do usuário, de um ADR global configurado com `~/...` em `adr_dirs`. Agora o ADR aparece como `~/...`.
+  - O vínculo escrito com `~` passa a encontrar o nó.
+  - No Windows com Git Bash, a compressão para `~` cobre tanto o `HOME` quanto o `USERPROFILE`.
+- **Drawer do ADR global** (#717):
+  - O drawer agora abre o ADR global.
+  - O `/api/file` só serve um id que o próprio servidor enumerou, e o alvo real precisa ser um `ADR-*.md` comum dentro do `adr_dir`.
+  - Um symlink para fora, ou para `~/.ssh` com `adr_dirs: [~]`, recebe 404.
+- **Outra origem** (#717):
+  - O `Access-Control-Allow-Origin: *` saiu dos endpoints.
+  - A validação do `Host` fecha o DNS rebinding.
+
 ## [11.9.2] - 2026-12-08
 
 Duas correções. Os guards de escrita passam a cobrir o `MultiEdit` do Claude Code e o OpenCode. E um repositório novo ganha uma rota governada até a primeira `main` publicada.
