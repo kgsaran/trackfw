@@ -139,12 +139,12 @@ doctor não acusa divergência. Sem `ci: github-actions`, o `trackfw-gate.yml` n
 ADR-2026-09-29.
 
 ### ML-2D — Revalidação do red team
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** hades-tf
 **Dependencies:** ML-2C.
 **Files affected:** `docs/seguranca/2026-12-30-redteam-actions-por-sha.md`
 **Acceptance criteria:**
-- [ ] B1–B3, N1, N2 e N4 reexecutados sobre o código corrigido, com veredito
+- [x] B1–B3, N1, N2 e N4 reexecutados sobre o código corrigido, com veredito
 **Wave gates:**
 ```bash
 go build ./...
@@ -152,6 +152,21 @@ go test ./internal/generators/ ./internal/discover/ ./internal/validator/ ./inte
 bash scripts/check-ci-workflow-pin-parity.sh
 bash scripts/check-unguarded-capture-rc.sh
 ```
+
+**Auditoria do arquiteto (2026-12-30):** aceito. Os seis itens originais estão fechados. O veredito reprova por R1 (workflow em
+UTF-16), que é a mesma causa do B3 e vai para o ML-2E.
+
+### ML-2E — Corretivo final: UTF-16, digest com espaço e remédio do doctor
+**Status:** 🔄 In progress
+**Agente:** apolo-tf
+**Dependencies:** ML-2D.
+**Files affected:** `internal/generators/action_pins_test.go`, `internal/generators/scaffold_doctor.go`, `internal/generators/scaffold_doctor_ci_key_test.go`, `internal/generators/scaffold_doctor_test.go`, `docs/cli-parity.md`
+**Escopo:** R1, R2 e R4 da revalidação.
+**Resíduo aceito (R3, R5 e FIFO):** já existiam antes deste trabalho e têm outra causa, o tratamento de arquivo não regular ou com
+hardlink. O git não transporta hardlink nem FIFO. Nenhum deles deixa action mutável.
+**Acceptance criteria:**
+- [ ] Os cinco vetores UTF-16 e os dois de `docker://` com espaço reprovam em `TestActionPins_CheckerRejects`
+- [ ] Sem `ci: github-actions`, o aviso de duplicação não manda remover o único workflow que o `update` mantém
 
 ## Wave 3 — Fechamento
 > Dependencies: Wave 2.

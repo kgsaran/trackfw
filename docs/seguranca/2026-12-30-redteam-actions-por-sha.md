@@ -298,3 +298,133 @@ B3 passaram a gerar violação. Os casos novos de `TestActionPins_CheckerRejects
  		{"alias of a pinned step", steps("- &s", "  uses: "+good, "- *s"), ""},
  
 ```
+
+## Revalidação (ML-2D)
+
+Data: 2026-12-30. Revisor: Hades. Alvo: HEAD `030c9004`. Base de comparação dos binários: `d3a9deba`.
+
+### Veredito
+
+**Reprova, por um item: R1.** As entradas originais de B1, B2, B3, N1, N2 e N4 estão fechadas, e não houve regressão no
+corpus. O mecanismo do B3 sobrevive por outro caminho: um workflow em UTF-16 com comentário de versão divergente da tabela
+deixa o teste verde, o que viola o terceiro item do AC4. O SHA executado continua o correto, e não achei referência mutável
+que rode com o teste verde. A correção são três linhas, já medidas. R2 a R5 são baixos e não bloqueantes.
+
+### Método
+
+Corpus do ML-2A reusado (52 entradas), mais as entradas originais injetadas em `deploy-docs.yml` de um clone, com
+`actionlint` como controle, e 50 vetores novos. Tudo no scratchpad.
+
+### Vetores originais
+
+| Item | Entrada | Saída | Veredito |
+|---|---|---|---|
+| B1 | âncora em `name:`, alias como chave `uses` | vermelho, `setup-node@main` não fixado (`actionlint` limpo) | fechado |
+| B1 | o mesmo com `noatsign` (controle) | vermelho; `actionlint` também acusa | fechado |
+| B1 | âncora em `env:`, alias como chave `uses` | vermelho | fechado |
+| B1 | alias como chave `steps` | vermelho | fechado |
+| B1 | alias como chave `jobs`, com passo `@main` | vermelho | fechado |
+| B2 | `- uses: docker://alpine:latest` | vermelho, exige digest | fechado |
+| B2 | `docker://alpine@sha256:<64 hex>` (contra-braço) | verde | correto |
+| B3 | dois U+2028 no topo e comentário real `v6.0.0` | vermelho, quebra de linha não suportada | vetor original fechado; o mecanismo sobrevive (R1) |
+| B3 | o mesmo sem U+2028 (controle) | vermelho, comentário diverge | correto |
+| N1 | `- uses: ./.github/actions/x` | vermelho | fechado |
+| N1 | checkout de outro repositório em `tp`, depois `uses: ./tp` | vermelho no `./tp` | fechado |
+| N4 | `zz.YML`, `zz.Yaml`, `zz.yaml` com `a/b@v1` | os três vermelhos | fechado |
+| N2 | tabela de consumidor, 4 partidas × 3 colunas, `ci: github-actions` | 12 de 12 no SHA da tabela, LF, igual ao template; `doctor` com 0 `scaffold-divergent` | fechado |
+| N2 | os dois em `@v7`, `update --targets ci-workflow` | os dois no SHA | fechado |
+| N2 | sem `ci:`, `ci: none` e `ci: gitlab-ci`, gate em `@v7` | gate fica em `@v7`; `doctor` não o compara nem manda rodar `update` | limite declarado na ADR-2026-09-29 (ver R4) |
+
+### Corpus: regressão
+
+Nenhum vetor passou de vermelho para verde. Mudaram de verde para vermelho: `docker://` por tag, composite local, os três de
+alias como chave. O de CR isolado e o de U+2028 seguem vermelhos com outra mensagem. Os 86 `uses:` reais passam no meu
+verificador independente. Seguem verdes, pelos motivos já registrados: merge key na raiz e em `jobs:`, multi-documento,
+`#v1.0.0` sem espaço. As rejeições N5 continuam.
+
+### Superfície nova
+
+| Alvo | Entradas | Resultado |
+|---|---|---|
+| `isLocalReusableWorkflow` | `@ref`, subdiretório, `..` para fora, `\`, `.GitHub`, `./`, sem `./`, `$/…@main`, passo com `./.github/workflows/x.yml` | vermelhos; `x.yml`, `x.YML` e `..` que volta a `workflows/` passam, e o arquivo é lido |
+| `digestPinnedImage` | nome vazio, 65 hex, `\n` final, `Docker://`, `tag@sha256` | corretos; espaço no valor passa (R2) |
+| Alias, âncora, merge | âncora na chave e alias depois, alias em `uses` de job, alias para `<<` em passo e job, âncora redefinida, `steps:` e job por alias | todos vermelhos |
+| Chave complexa ou com tag | `? [uses]`, `!!binary`, `!foo`, `!!int`, U+00A0 e BOM antes de `uses` | os que o `actionlint` lê como `uses` ficam vermelhos, e `? jobs` com `@main` também; nos verdes ele diz que o passo não tem `uses` |
+| Quebras de linha | o `yaml.v3` conta CR, LF, U+0085, U+2028 e U+2029, e a lista cobre todas | BOM UTF-8 não desloca linha; BOM UTF-16 sim (R1) |
+
+### `PIN(...)` nos templates
+
+Em cada um dos 6 sítios de `actionRef` troquei a chamada, por `go test -overlay`, por `PIN(...)` literal, por `@v7` e por
+nome sem referência: 18 mutações, mais `PIN` só na variante `manual` de cada builder. As 20 reprovam em
+`TestActionPins_GeneratedTemplatesUsePinnedForm` e `TestActionPins_TemplatesFollowTheTable`. Os goldens e os hashes não
+distinguem o literal do pin, mas não são a única guarda. O `PIN` literal não passa no pacote.
+
+Uma variante a mais, `PIN` só quando `ciTrigger == ""` (ramo que não existe no código, inserido pela mutação), passa em
+`-run TestActionPins_` e reprova no pacote inteiro nos dois builders, pelos testes de `update` e de `doctor`. No total são 22
+mutações e nenhuma sobrevive ao pacote.
+
+### `generateGitHubActionsWorkflow`: sistema de arquivos
+
+Binários de `d3a9deba` e `030c9004`, HOME isolado (0 arquivos escritos nele nos dois).
+
+| Gate | Com `validate.yml` (antes → agora) | Sem `validate.yml` (igual nos dois) |
+|---|---|---|
+| symlink para fora ou pendurado | gate pulado; `validate` agora atualizado; nada fora | recusado, nada fora |
+| diretório | gate pulado; `validate` atualizado | erro `is a directory`, resto do `update` segue |
+| FIFO | `update` pula o gate, sem travar | **trava** (preexistente) |
+| sem permissão de escrita | antes pulado; agora aviso `permission denied`, rc=0, resto segue | aviso, rc=0 |
+| hardlink para fora | **antes intocado; agora o arquivo de fora é reescrito** (R3) | reescrito (preexistente) |
+| `.github` symlink num subdiretório usado como cwd | — | recusado, nada fora |
+
+Com FIFO no gate e `validate.yml` presente, o `update --targets ci-workflow` e o `doctor` travam nos dois binários.
+Preexistente, e git não versiona FIFO.
+
+### Achados novos
+
+| # | Severidade | Bloqueante | Achado e correção |
+|---|---|---|---|
+| R1 | Baixa | **sim** (AC4, 3º item) | Workflow em UTF-16 com BOM e comentário real `v6.0.0` deixa `-run TestActionPins_` **verde**. O parser decodifica, o teste divide os bytes crus, e caracteres escolhidos formam as linhas ASCII esperadas. |
+| R2 | Baixa | não | `digestPinnedImage` aceita `docker://alpine:latest x@sha256:<64>` e `docker://evil:latest --platform=@sha256:<64>`. |
+| R3 | Baixa | não | Com os dois workflows, o `update` passou a escrever através de hardlink no gate. |
+| R4 | Baixa | não | Sem `ci: github-actions`, o remédio de duplicação manda remover o `validate.yml`, que é o único atualizado, e manter o gate que o `update` não toca. |
+| R5 | Baixa | não | Gate symlink com `validate.yml` presente: o `doctor` manda `trackfw update`, que pula o symlink. Preexistente. |
+
+**R1.** É a mesma causa do B3: a linha que o teste lê não é a linha que o parser informa. Bloqueia pela mesma regra que
+bloqueou o B3. Medido no clone com um `.github/workflows/zz.YML` novo, em UTF-16LE: `-run TestActionPins_` sai com rc=0, e o
+`scripts/check-workflow-yaml.py` também (`10 passed, 0 failed`), porque o glob dele só lê `.yml` e `.yaml` em minúsculas. Num
+arquivo `.yml`, o script sai com rc=1 ao decodificar, e o git mostra `Binary files differ`; isso reduz o risco, mas não faz o
+teste Go do AC4 reprovar. Não medi se o GitHub aceita workflow em UTF-16 ou com extensão `.YML`.
+
+Correção em `scanActionUses`, antes do `ReplaceAll`, com `import "unicode/utf8"`. Levar para
+`TestActionPins_CheckerRejects` os cinco vetores UTF-16 (limpo, tag, U+2028, e os dois de linhas forjadas, LE e BE):
+
+```go
+if !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
+	return nil, []string{name + ": not UTF-8 text"}
+}
+```
+
+**R2.** O `actionlint` aceita as duas formas. Pela leitura, o `docker pull` falharia com os argumentos extras, mas não medi.
+Correção: `^docker://[^@\s]+@sha256:[0-9a-f]{64}$`.
+
+R1 e R2 medidos no clone: os cinco vetores UTF-16 e os dois de `docker://` ficam vermelhos, o resto do corpus não muda e
+`-run TestActionPins_` passa. O R2 cabe no mesmo corretivo: é a mesma função, e a ADR diz que `docker://` só fica isento com
+digest.
+
+**R3.** O git não transporta hardlink, então um repositório hostil não monta o caso; é preciso um link criado na máquina.
+Correção: escrever num temporário no mesmo diretório e fazer `rename` ou recusar `nlink > 1`. O mesmo vale para o `validate.yml`: com ele em
+hardlink, o arquivo de fora é reescrito pelos dois binários (medido, preexistente).
+
+**R4.** Correção: condicionar o texto do remédio a `ci: github-actions`; nos outros casos, dizer que o gate não é gerenciado.
+
+**R5.** Correção: no `doctor`, não imprimir `remedy: trackfw update` quando o `Lstat` mostrar que o destino não é regular.
+
+N3 e N5 não mudaram de severidade.
+
+### Não medido
+
+- Nada rodou no GitHub: leitura de UTF-16, `docker://` com espaço e `.YML` ficam sem medição.
+- Se o job `parity-other-gates`, que roda o `check-workflow-yaml.py`, é check obrigatório para merge.
+- `make quality`, `make parity*`, `go test ./...` e os gates de script, fora o `check-workflow-yaml.py`.
+- Windows (junção, hardlink NTFS) e o `doctor` deste repositório (AC7).
+- As 20 primeiras mutações de `PIN` rodaram com `-run TestActionPins_`, o que basta para provar que o pacote reprova.
