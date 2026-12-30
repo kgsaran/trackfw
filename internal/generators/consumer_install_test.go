@@ -221,10 +221,11 @@ func producerHash(content string) string {
 }
 
 // TestConsumerInstall_ProducerHashesUnchanged asserts that all four producer template
-// hashes match the golden pre-fix values from Apêndice A of the Wave 0 security audit
-// (docs/seguranca/2026-10-30-wave0-instalacao-de-consumidor-pela-tag.md).
-// If any producer hash changes, it means the producer template was accidentally modified
-// by this ML — AC6 violation.
+// hashes match the pinned values. They were first taken from Apêndice A of
+// docs/seguranca/2026-10-30-wave0-instalacao-de-consumidor-pela-tag.md and re-pinned
+// deliberately for #720, which changed the `uses:` lines (actions pinned by SHA) and one
+// comment of the gate template. An unplanned hash change means a producer template was
+// modified by accident.
 func TestConsumerInstall_ProducerHashesUnchanged(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -234,22 +235,22 @@ func TestConsumerInstall_ProducerHashesUnchanged(t *testing.T) {
 		{
 			name:    "BuildDiscoverGitHubActionsWorkflowContent(true)/pull_request",
 			content: BuildDiscoverGitHubActionsWorkflowContent(true),
-			want:    "4ee6928a851f488e4656e1a9da5b9fbc8d49a2e2f4c266cbaf80cfcbf7fcba74",
+			want:    "6d9f7ebaaa64a6de5b7fb87fa21eac7f8f6eb1c0f2292653868351ae6cc8212d",
 		},
 		{
 			name:    "BuildDiscoverGitHubActionsWorkflowContentWithTrigger(true,manual)",
 			content: BuildDiscoverGitHubActionsWorkflowContentWithTrigger(true, "manual"),
-			want:    "c6d21639633cdeb1d0ba11febe1341f5aaafedd7cba629b45e00dc7d0baa0f65",
+			want:    "643f9ae6dbccde178e943fa8ed7e4a69125c19c7f6eb5983ebd466d729bc4229",
 		},
 		{
 			name:    "buildGitHubActionsWorkflowContent(true)/pull_request",
 			content: buildGitHubActionsWorkflowContent(true),
-			want:    "acc18053949bab9f00f4514a63571ffbfc50df4ee2c338d79b7a4d88b889a4fe",
+			want:    "c25ecad512ab6239d8d8e8f1fa0c8082157425b05dcc715f1f04f805755273ea",
 		},
 		{
 			name:    "buildGitHubActionsWorkflowContentWithTrigger(true,manual)",
 			content: buildGitHubActionsWorkflowContentWithTrigger(true, "manual"),
-			want:    "20a95651944f9128a4ba3339b3212a6c095bff558f2624a17872d569379ca552",
+			want:    "76fdb33eaf67ed3f81a12344eeb4acee7405b06eb7e3e336ccc3b821f9a4e6f0",
 		},
 	}
 	for _, c := range cases {
@@ -395,6 +396,8 @@ func TestConsumerInstall_StaleFixture_DoctorDetects_UpdateFixes(t *testing.T) {
 		t.Fatalf("ci-workflow target not updated (want %q, got %q)", TargetUpdated, state)
 	}
 
+	assertWorkflowPinnedBySHA(t, workflowPath)
+
 	afterFindings, err := RunScaffoldDoctor(root)
 	if err != nil {
 		t.Fatalf("RunScaffoldDoctor (after update): %v", err)
@@ -513,6 +516,8 @@ func TestConsumerInstall_StaleFixture_DoctorDetects_UpdateFixes(t *testing.T) {
 		t.Errorf("arm 2: updated %s still contains pull_request: — PR variant written instead of manual\ncontent:\n%s", DiscoverGitHubActionsWorkflowPath, updated3)
 	}
 
+	assertWorkflowPinnedBySHA(t, workflowPath3)
+
 	afterFindings3, err := RunScaffoldDoctor(root3)
 	if err != nil {
 		t.Fatalf("RunScaffoldDoctor arm 2 (after update): %v", err)
@@ -521,5 +526,23 @@ func TestConsumerInstall_StaleFixture_DoctorDetects_UpdateFixes(t *testing.T) {
 		if f.Destination == DiscoverGitHubActionsWorkflowPath && f.FindingKind == integrations.DoctorScaffoldDivergent {
 			t.Errorf("arm 2: doctor still reports scaffold-divergent for %s after update (AC5 arm 2 failed)", DiscoverGitHubActionsWorkflowPath)
 		}
+	}
+}
+
+// assertWorkflowPinnedBySHA asserts that the consumer workflow written by update
+// references actions by commit SHA and no longer by the legacy mutable tag (#720).
+func assertWorkflowPinnedBySHA(t *testing.T, path string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content := string(data)
+	const want = "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
+	if !strings.Contains(content, want) {
+		t.Errorf("updated workflow lacks %q:\n%s", want, content)
+	}
+	if strings.Contains(content, "@v7") {
+		t.Errorf("updated workflow still references an action by mutable tag:\n%s", content)
 	}
 }

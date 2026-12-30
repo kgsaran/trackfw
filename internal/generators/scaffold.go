@@ -1756,11 +1756,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: ` + actionRef("actions/checkout") + `
 
       - name: ML-1A (severity anchor) — fetch origin/main for trackfw validate
         # ROADMAP-2026-09-17-leniencia-sem-prazo, ML-1A.
-        # Without this step, actions/checkout@v7 on pull_request events only fetches the PR's
+        # Without this step, actions/checkout on pull_request events only fetches the PR's
         # merge commit — origin/main is never written as a local ref. trackfw validate would then
         # see originAnchorRefUnreadable and fail closed (all rules at built-in defaults, disk
         # rules: block ignored). This fetch makes origin/main available so the severity anchor
@@ -1789,7 +1789,7 @@ jobs:
             echo "ML-1A (anchor): origin/main:./trackfw.yaml present — severity anchor active"
           fi
 
-      - uses: actions/setup-go@v7
+      - uses: ` + actionRef("actions/setup-go") + `
         with:
           go-version-file: go.mod
 
@@ -1812,7 +1812,7 @@ jobs:
     env:
       TRACKFW_VERSION: "` + version.Version + `"
     steps:
-      - uses: actions/checkout@v7
+      - uses: ` + actionRef("actions/checkout") + `
 
       - name: Install trackfw
         run: |

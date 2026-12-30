@@ -76,14 +76,14 @@ Só a referência do `uses:` muda. Nenhuma major sobe.
 distintos, todos iguais ao commit da tag do comentário (`gh api`), e nenhuma mudança fora de linhas `uses:`.
 
 ### ML-1B — Tabela única de pins, templates, teste de acoplamento e contratos
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** apolo-tf
 **Dependencies:** ML-1A.
 **Files affected:** `internal/generators/action_pins.go`, `internal/generators/action_pins_test.go`, `internal/generators/scaffold.go`, `internal/generators/scaffold_doctor.go`, `internal/generators/ci_workflow_version_pin_test.go`, `internal/generators/scaffold_doctor_test.go`, `internal/generators/consumer_install_test.go`, `internal/generators/testdata/ci-trigger/`, `scripts/check-ci-workflow-pin-parity.sh`, `.github/workflows/trackfw-gate.yml`, `.github/workflows/trackfw-validate.yml`, `docs/cli-parity.md`
 **Contrato:** o §Z do documento da Wave 0 (Z4–Z9), com as correções 2–8 da auditoria.
 **Acceptance criteria:**
-- [ ] AC1, AC2, AC4, AC6 e AC7 da REQ, cada teste novo com a frase de reconciliação
-- [ ] `docs/cli-parity.md` documenta a forma do pin e como ele se atualiza
+- [x] AC1, AC2, AC4, AC6 e AC7 da REQ, cada teste novo com a frase de reconciliação
+- [x] `docs/cli-parity.md` documenta a forma do pin e como ele se atualiza
 **Wave gates:**
 ```bash
 test -s .github/dependabot.yml
@@ -91,6 +91,13 @@ go build ./...
 go test ./internal/generators/ ./internal/discover/ ./internal/validator/ ./internal/commands/ ./internal/pathguard/ -count=1
 bash scripts/check-ci-workflow-pin-parity.sh
 ```
+
+**Auditoria do arquiteto (2026-12-30):** aprovado. Mutações por `go test -overlay`, sem tocar na árvore, com o controle verde:
+SHA trocado na tabela, tag trocada na tabela, `scaffold_doctor.go:155` de volta para `@v7` e SHA literal no template. Todas
+reprovam no teste esperado. Os goldens mudaram só nas linhas `uses:` e no comentário previsto.
+
+**Pendência para o corretivo da Wave 2:** `scripts/check-unguarded-capture-rc.sh:88` cita duas capturas do script de paridade
+que não existem mais.
 
 ## Wave 2 — Red team e qualidade
 > Dependencies: Wave 1.

@@ -8621,10 +8621,40 @@ mesmo binário não reporta `updated` na segunda chamada.
 (3 famílias de template — GitHub Actions gate, GitLab CI, Discover validate — em variantes
 consumer/producer) em sandbox e valida invariantes, nomeando a divergência quando falha; falsifica
 nas duas direções — template sem `TRACKFW_VERSION`, com versão diferente da que o binário reporta,
-sem `timeout-minutes`/`timeout: 10 minutes`, e qualquer template de consumidor com `releases/latest`
+sem `timeout-minutes`/`timeout: 10 minutes`, action de volta para tag (`@v7`), major inferior no
+comentário de versão do pin, e qualquer template de consumidor com `releases/latest`
 em vez de `releases/download/v${TRACKFW_VERSION}/install.sh` — todos reprovam com a razão que o
 **próprio gate** emite. Guarda de vacuidade, guarda de no-op para os vetores de falsificação, e
 idempotência (segundo dump; byte-idêntico ao primeiro como verificação de estabilidade) inclusas.
+
+#### Actions fixadas por SHA (#720, adendo de 2026-12-30 da ADR-2026-08-28)
+
+<!-- trackfw-contract: gate=scripts/check-ci-workflow-pin-parity.sh,internal/generators/action_pins_test.go -->
+
+Todo `uses:` externo dos templates `trackfw-gate.yml` e `trackfw-validate.yml` sai na forma
+`owner/repo@<sha40> # vX.Y.Z`: o SHA é o commit executado, e o comentário diz a release
+correspondente. Nenhum template emite tag mutável.
+
+A tabela única de pins fica em `internal/generators/action_pins.go` (`actionPins`) e contém só as
+actions que os templates usam (`actions/checkout` e `actions/setup-go`).
+
+**Como um pin é atualizado:**
+
+1. O Dependabot (`.github/dependabot.yml`) abre um PR que troca o SHA e o comentário em
+   `.github/workflows/`.
+2. O PR fica vermelho: `internal/generators/action_pins_test.go` exige que a tabela e os workflows
+   deste repositório tenham o mesmo pin.
+3. No mesmo PR, atualizar a tabela, regenerar `.github/workflows/trackfw-gate.yml` e
+   `trackfw-validate.yml` a partir dos builders de produtor, recapturar os goldens de
+   `internal/generators/testdata/ci-trigger/` e atualizar os hashes e literais de pin dos testes de
+   `internal/generators/`.
+4. O PR fica verde.
+
+O mesmo teste exige a forma SHA, com um único pin por action, para as actions que só existem nos
+workflows deste repositório.
+
+**O que o `update` não preserva:** um `uses:` editado à mão nos workflows gerenciados é reescrito
+com o pin da tabela. Um consumidor com SHA mais novo que o da tabela volta para o da tabela.
 
 #### Assimetria residual — `init` do Python sem `--ci`/`--hooks` (fora de escopo)
 

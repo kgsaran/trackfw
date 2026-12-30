@@ -110,7 +110,7 @@ jobs:
       # published release would validate the already-published binary, so a PR that
       # broke trackfw validate would pass. Job-id governance-go-install is a
       # required_status_checks contract — do not rename.
-      - uses: actions/checkout@v7
+      - uses: ` + actionRef("actions/checkout") + `
 
       - name: ML-1A (severity anchor) — fetch origin/main for trackfw validate
         # ROADMAP-2026-09-17-leniencia-sem-prazo, ML-1A.
@@ -128,7 +128,7 @@ jobs:
             echo "ML-1A (anchor): origin/main:./trackfw.yaml present — severity anchor active"
           fi
 
-      - uses: actions/setup-go@v7
+      - uses: ` + actionRef("actions/setup-go") + `
         with:
           go-version-file: go.mod
       - run: go build -o /usr/local/bin/trackfw ./cmd/trackfw
@@ -152,7 +152,7 @@ jobs:
     env:
       TRACKFW_VERSION: "` + version.Version + `"
     steps:
-      - uses: actions/checkout@v7
+      - uses: ` + actionRef("actions/checkout") + `
 
       - name: Install trackfw
         run: curl -sSfL "https://github.com/kgsaran/trackfw/releases/download/v${TRACKFW_VERSION}/install.sh" | sh
