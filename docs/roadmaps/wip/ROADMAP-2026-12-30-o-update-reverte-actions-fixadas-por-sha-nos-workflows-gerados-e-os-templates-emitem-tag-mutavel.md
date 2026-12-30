@@ -120,7 +120,7 @@ que não existem mais.
 qualidade nenhum. O N2 foi reproduzido pelo arquiteto e entra no corretivo, porque a #720 cita os dois workflows.
 
 ### ML-2C — Corretivo do red team e da revisão
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** apolo-tf
 **Dependencies:** ML-2A, ML-2B.
 **Files affected:** `internal/generators/action_pins_test.go`, `internal/generators/ci_trigger_test.go`, `internal/generators/testdata/ci-trigger/`, `internal/generators/consumer_install_test.go`, `internal/generators/scaffold_doctor_test.go`, `internal/generators/ci_workflow_version_pin_test.go`, `internal/generators/scaffold.go`, `internal/generators/scaffold_doctor.go`, `internal/generators/scaffold_test.go`, `scripts/check-ci-workflow-pin-parity.sh`, `scripts/check-unguarded-capture-rc.sh`, `scripts/check-roadmap-barrier-contract.sh`, `.github/workflows/quality.yml`, `docs/cli-parity.md`
@@ -131,11 +131,15 @@ qualidade nenhum. O N2 foi reproduzido pelo arquiteto e entra no corretivo, porq
 **Fora, com motivo:** N3, porque o script só lê os templates gerados e o teste Go já pega essas grafias; N5 e O6, porque são
 barulhentos ou cosméticos; O4, porque o R1 elimina o conflito.
 **Acceptance criteria:**
-- [ ] AC9 e AC10 da REQ
-- [ ] Cada vetor de B1, B2, B3, N1 e N4 vira caso de teste que reprova
+- [x] AC9 e AC10 da REQ
+- [x] Cada vetor de B1, B2, B3, N1 e N4 vira caso de teste que reprova
+
+**Auditoria do arquiteto (2026-12-30):** aprovado. O AC9 foi repetido com binário próprio: os dois workflows saem por SHA e o
+doctor não acusa divergência. Sem `ci: github-actions`, o `trackfw-gate.yml` não é tocado; o limite está escrito no adendo da
+ADR-2026-09-29.
 
 ### ML-2D — Revalidação do red team
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Agente:** hades-tf
 **Dependencies:** ML-2C.
 **Files affected:** `docs/seguranca/2026-12-30-redteam-actions-por-sha.md`

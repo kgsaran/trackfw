@@ -388,8 +388,8 @@ func TestBuildDiscoverGitHubActionsWorkflowContent_Templates(t *testing.T) {
 	}
 
 	// Actions are pinned by commit SHA with the release in a comment (#720).
-	const checkout = "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
-	const setupGo = "uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0\n"
+	checkout := "uses: " + actionRef("actions/checkout") + "\n"
+	setupGo := "uses: " + actionRef("actions/setup-go") + "\n"
 	if !strings.Contains(producer, checkout) {
 		t.Errorf("producer template: expected %q", checkout)
 	}
@@ -400,7 +400,7 @@ func TestBuildDiscoverGitHubActionsWorkflowContent_Templates(t *testing.T) {
 		t.Errorf("consumer template: expected %q", checkout)
 	}
 	for _, content := range []string{producer, consumer} {
-		if strings.Contains(content, "@v7") {
+		if mutableTagRef.MatchString(content) {
 			t.Errorf("template must not reference an action by mutable tag:\n%s", content)
 		}
 	}

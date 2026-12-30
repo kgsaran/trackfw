@@ -1893,15 +1893,16 @@ func generateGitHubActionsWorkflow(cfg Config) error {
 		return err
 	}
 
-	// D2 (ADR-2026-09-29): the product delivers ONE governance workflow per project.
-	// If the discover-installed workflow (DiscoverGitHubActionsWorkflowPath,
-	// trackfw-validate.yml) already exists as a regular file, skip writing
-	// trackfw-gate.yml. This mirrors the cuidado that
-	// refreshDiscoverGitHubActionsWorkflowIfPresent (update.go) already has on
-	// the other side — the asymmetry was the defect.
-	// Uses discoverWorkflowPresent (os.Lstat) so a symlink at that path is NOT
-	// treated as present and gate.yml is still written — safe direction.
-	if discoverWorkflowPresent(ghRoot) {
+	// D2 (ADR-2026-09-29, addendum of 2026-12-30): the product delivers ONE governance
+	// workflow per project. D2 governs CREATION: when the discover-installed workflow
+	// (DiscoverGitHubActionsWorkflowPath, trackfw-validate.yml) is present and
+	// trackfw-gate.yml does not exist as a regular file, nothing is written. A
+	// trackfw-gate.yml that already is a regular file is updated like any managed file.
+	// Both checks use os.Lstat: a symlinked validate.yml does not count as present,
+	// and a symlinked gate.yml does not count as an existing gate.
+	gateInfo, gateErr := os.Lstat(filepath.Join(ghRoot, GitHubActionsWorkflowPath))
+	gateIsRegular := gateErr == nil && gateInfo.Mode().IsRegular()
+	if discoverWorkflowPresent(ghRoot) && !gateIsRegular {
 		fmt.Printf("  ℹ %s already exists — %s will not be written (ADR-2026-09-29 D2)\n",
 			DiscoverGitHubActionsWorkflowPath, GitHubActionsWorkflowPath)
 		return nil

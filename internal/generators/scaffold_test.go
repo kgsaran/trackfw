@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/kgsaran/trackfw/internal/config"
+	"github.com/kgsaran/trackfw/internal/integrations"
 	"github.com/kgsaran/trackfw/internal/roadmapdoc"
 	"github.com/kgsaran/trackfw/internal/validator"
 )
@@ -973,6 +974,105 @@ func TestGenerateGitHubActionsWorkflow_WritesWhenValidateYmlAbsent(t *testing.T)
 	gatePath := filepath.Join(dir, ".github", "workflows", "trackfw-gate.yml")
 	if _, statErr := os.Stat(gatePath); statErr != nil {
 		t.Errorf("gate.yml was NOT written for new project (validate.yml absent) — counter-arm: %v", statErr)
+	}
+}
+
+// d2Project creates a consumer project with ci: github-actions, changes into it and
+// writes the given workflow files (name -> content).
+func d2Project(t *testing.T, workflows map[string]string) string {
+	t.Helper()
+	config.Reset()
+	t.Cleanup(config.Reset)
+	dir := t.TempDir()
+	orig, _ := os.Getwd()
+	if err := os.Chdir(dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chdir(orig) })
+	wfDir := filepath.Join(dir, ".github", "workflows")
+	if err := os.MkdirAll(wfDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "trackfw.yaml"), []byte("hooks: none\nci: github-actions\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for name, content := range workflows {
+		if err := os.WriteFile(filepath.Join(wfDir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return dir
+}
+
+const legacyTagWorkflow = "name: legacy\njobs:\n  j:\n    steps:\n      - uses: actions/checkout@v7\n"
+
+// Affirms AC9: with both workflows on disk, update moves both to the SHA form, the
+// doctor reports no scaffold-divergent afterwards, and still reports the duplication.
+func TestUpdate_BothWorkflowsAreMovedToSHAPins(t *testing.T) {
+	root := d2Project(t, map[string]string{
+		"trackfw-gate.yml":     legacyTagWorkflow,
+		"trackfw-validate.yml": legacyTagWorkflow,
+	})
+	if err := Update(root); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	for _, rel := range []string{GitHubActionsWorkflowPath, DiscoverGitHubActionsWorkflowPath} {
+		assertWorkflowPinnedBySHA(t, filepath.Join(root, rel))
+	}
+	findings, err := RunScaffoldDoctor(root)
+	if err != nil {
+		t.Fatalf("RunScaffoldDoctor: %v", err)
+	}
+	duplicated := false
+	for _, f := range findings {
+		if f.FindingKind == integrations.DoctorScaffoldDivergent {
+			t.Errorf("doctor still reports scaffold-divergent: %s", f.Destination)
+		}
+		if f.FindingKind == integrations.DoctorScaffoldWorkflowDuplicated {
+			duplicated = true
+		}
+	}
+	if !duplicated {
+		t.Errorf("duplication advisory is gone; findings: %+v", findings)
+	}
+}
+
+// Affirms that the 2026-12-30 addendum did not widen creation: with only validate.yml,
+// update refreshes it and does not create gate.yml.
+func TestUpdate_OnlyValidateYmlDoesNotCreateGate(t *testing.T) {
+	root := d2Project(t, map[string]string{"trackfw-validate.yml": legacyTagWorkflow})
+	if err := Update(root); err != nil {
+		t.Fatalf("Update: %v", err)
+	}
+	assertWorkflowPinnedBySHA(t, filepath.Join(root, DiscoverGitHubActionsWorkflowPath))
+	if _, err := os.Lstat(filepath.Join(root, GitHubActionsWorkflowPath)); !os.IsNotExist(err) {
+		t.Errorf("gate.yml must not be created when only validate.yml exists (lstat err: %v)", err)
+	}
+}
+
+// Affirms that a symlinked gate.yml keeps the previous behaviour beside validate.yml:
+// the write is skipped without error, the link stays and its target is untouched.
+func TestGenerateGitHubActionsWorkflow_SymlinkGateBesideValidateSkipped(t *testing.T) {
+	root := d2Project(t, map[string]string{"trackfw-validate.yml": legacyTagWorkflow})
+	victim := filepath.Join(t.TempDir(), "victim.yml")
+	if err := os.WriteFile(victim, []byte(legacyTagWorkflow), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	gate := filepath.Join(root, GitHubActionsWorkflowPath)
+	symlinkOrSkip(t, victim, gate)
+
+	if err := generateGitHubActionsWorkflow(Config{CI: "github-actions"}); err != nil {
+		t.Fatalf("want a silent skip (nil), got: %v", err)
+	}
+	got, err := os.ReadFile(victim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != legacyTagWorkflow {
+		t.Errorf("symlink target was overwritten:\n%s", got)
+	}
+	if info, err := os.Lstat(gate); err != nil || info.Mode()&os.ModeSymlink == 0 {
+		t.Errorf("gate.yml is no longer a symlink (err: %v)", err)
 	}
 }
 

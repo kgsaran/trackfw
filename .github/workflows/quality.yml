@@ -533,7 +533,7 @@ jobs:
         # O baseline (estado atual de origin/main) permite detectar entradas
         # deletadas sem passar pelo array 'removed'.
         #
-        # Raiz do defeito (corretivo ML-2B, 2026-09-10): actions/checkout@v7 sem
+        # Raiz do defeito (corretivo ML-2B, 2026-09-10): actions/checkout sem
         # 'with:' usa fetch-depth: 1 e busca APENAS o branch do PR — origin/main
         # nunca é escrito como ref remota. `git show origin/main:...` falha com
         # "unknown revision", não porque o arquivo está ausente na main, mas porque

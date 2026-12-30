@@ -22,7 +22,8 @@ package generators
 //     — affirms AC2 extension: the manual-trigger variants contain workflow_dispatch (GH)
 //       or the web pipeline rule (GitLab), not pull_request / merge_requests.
 //   TestConsumerInstall_ProducerHashesUnchanged
-//     — affirms AC6: sha256 of every producer template matches the pre-fix golden (Apêndice A).
+//     — affirms AC6: sha256 of every producer template, with version and action pins
+//       normalised, matches the pinned values.
 //   TestConsumerInstall_StaleFixture_DoctorDetects_UpdateFixes (F4: arm 2 for manual trigger)
 //     — affirms AC5 for both PR and manual triggers: the pre-fix consumer
 //       trackfw-validate.yml in either variant triggers a scaffold-divergent finding;
@@ -224,7 +225,8 @@ func producerHash(content string) string {
 // hashes match the pinned values. They were first taken from Apêndice A of
 // docs/seguranca/2026-10-30-wave0-instalacao-de-consumidor-pela-tag.md and re-pinned
 // deliberately for #720, which changed the `uses:` lines (actions pinned by SHA) and one
-// comment of the gate template. An unplanned hash change means a producer template was
+// comment of the gate template. The hashed content is normalised by versionNormalise
+// (version and action pins), so a pin update does not change them. An unplanned hash change means a producer template was
 // modified by accident.
 func TestConsumerInstall_ProducerHashesUnchanged(t *testing.T) {
 	cases := []struct {
@@ -235,28 +237,28 @@ func TestConsumerInstall_ProducerHashesUnchanged(t *testing.T) {
 		{
 			name:    "BuildDiscoverGitHubActionsWorkflowContent(true)/pull_request",
 			content: BuildDiscoverGitHubActionsWorkflowContent(true),
-			want:    "6d9f7ebaaa64a6de5b7fb87fa21eac7f8f6eb1c0f2292653868351ae6cc8212d",
+			want:    "5e77da75c19e79b9daa1da69b5d881f8cccbf421be2ac38f8c57375e215a96fa",
 		},
 		{
 			name:    "BuildDiscoverGitHubActionsWorkflowContentWithTrigger(true,manual)",
 			content: BuildDiscoverGitHubActionsWorkflowContentWithTrigger(true, "manual"),
-			want:    "643f9ae6dbccde178e943fa8ed7e4a69125c19c7f6eb5983ebd466d729bc4229",
+			want:    "71a4ffef00f6500328de7e98ed25eb507c83e644dead51800cab7c9b27a60eeb",
 		},
 		{
 			name:    "buildGitHubActionsWorkflowContent(true)/pull_request",
 			content: buildGitHubActionsWorkflowContent(true),
-			want:    "c25ecad512ab6239d8d8e8f1fa0c8082157425b05dcc715f1f04f805755273ea",
+			want:    "96c424545fddd0d28a3309cf90c270e26c1c9c4aa34f41d86e133cdeb2df5d49",
 		},
 		{
 			name:    "buildGitHubActionsWorkflowContentWithTrigger(true,manual)",
 			content: buildGitHubActionsWorkflowContentWithTrigger(true, "manual"),
-			want:    "76fdb33eaf67ed3f81a12344eeb4acee7405b06eb7e3e336ccc3b821f9a4e6f0",
+			want:    "4c24ba2cd8366a704c4ca0a8c373c0151902d90a78c1e57aa4cf8419a8d96584",
 		},
 	}
 	for _, c := range cases {
-		got := producerHash(c.content)
+		got := producerHash(versionNormalise(c.content))
 		if got != c.want {
-			t.Errorf("producer template %s: hash changed (AC6 violation)\n  want: %s\n   got: %s\ncontent:\n%s",
+			t.Errorf("producer template %s: hash changed\n  want: %s\n   got: %s\ncontent:\n%s",
 				c.name, c.want, got, c.content)
 		}
 	}
@@ -529,6 +531,9 @@ func TestConsumerInstall_StaleFixture_DoctorDetects_UpdateFixes(t *testing.T) {
 	}
 }
 
+// mutableTagRef matches an action referenced by a version tag, whatever the major.
+var mutableTagRef = regexp.MustCompile(`@v[0-9]`)
+
 // assertWorkflowPinnedBySHA asserts that the consumer workflow written by update
 // references actions by commit SHA and no longer by the legacy mutable tag (#720).
 func assertWorkflowPinnedBySHA(t *testing.T, path string) {
@@ -538,11 +543,11 @@ func assertWorkflowPinnedBySHA(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 	content := string(data)
-	const want = "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n"
+	want := "uses: " + actionRef("actions/checkout") + "\n"
 	if !strings.Contains(content, want) {
 		t.Errorf("updated workflow lacks %q:\n%s", want, content)
 	}
-	if strings.Contains(content, "@v7") {
+	if mutableTagRef.MatchString(content) {
 		t.Errorf("updated workflow still references an action by mutable tag:\n%s", content)
 	}
 }

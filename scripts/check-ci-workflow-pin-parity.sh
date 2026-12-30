@@ -209,10 +209,6 @@ check_pinned_action() {
   fi
   # `strict` equals `total` > 0 here, so the capture below has one major per occurrence.
   majors=$( { sed -n "s|.*uses: ${action}@[0-9a-f]* # v\([0-9]*\)\..*|\1|p" <<<"$stripped" || true; } )
-  if [ -z "$majors" ]; then
-    echo "${action} pin not found in $file"
-    return 1
-  fi
   while read -r major; do
     if [ "$major" -lt "$min" ]; then
       echo "${action} major v${major} is lower than the minimum v${min}"

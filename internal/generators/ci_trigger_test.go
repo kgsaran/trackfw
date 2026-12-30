@@ -30,9 +30,14 @@ import (
 	"github.com/kgsaran/trackfw/internal/version"
 )
 
-// versionNormalise replaces the current version string with TRACKFW_VERSION_PLACEHOLDER
-// so golden comparisons survive version bumps.
+// versionNormalise replaces the current version string with TRACKFW_VERSION_PLACEHOLDER,
+// and each action pin of the table with PIN(owner/repo), so golden and hash comparisons
+// survive version bumps and pin updates. The pin text itself is checked by
+// TestActionPins_TemplatesFollowTheTable and TestActionPins_RepositoryWorkflowsAreCoupled.
 func versionNormalise(s string) string {
+	for action := range actionPins {
+		s = strings.ReplaceAll(s, actionRef(action), "PIN("+action+")")
+	}
 	return strings.ReplaceAll(s, version.Version, "TRACKFW_VERSION_PLACEHOLDER")
 }
 

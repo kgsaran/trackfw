@@ -8629,7 +8629,7 @@ idempotência (segundo dump; byte-idêntico ao primeiro como verificação de es
 
 #### Actions fixadas por SHA (#720, adendo de 2026-12-30 da ADR-2026-08-28)
 
-<!-- trackfw-contract: gate=scripts/check-ci-workflow-pin-parity.sh,internal/generators/action_pins_test.go -->
+<!-- trackfw-contract: gate=scripts/check-ci-workflow-pin-parity.sh,internal/generators/action_pins_test.go,internal/generators/scaffold_test.go -->
 
 Todo `uses:` externo dos templates `trackfw-gate.yml` e `trackfw-validate.yml` sai na forma
 `owner/repo@<sha40> # vX.Y.Z`: o SHA é o commit executado, e o comentário diz a release
@@ -8644,17 +8644,30 @@ actions que os templates usam (`actions/checkout` e `actions/setup-go`).
    `.github/workflows/`.
 2. O PR fica vermelho: `internal/generators/action_pins_test.go` exige que a tabela e os workflows
    deste repositório tenham o mesmo pin.
-3. No mesmo PR, atualizar a tabela, regenerar `.github/workflows/trackfw-gate.yml` e
-   `trackfw-validate.yml` a partir dos builders de produtor, recapturar os goldens de
-   `internal/generators/testdata/ci-trigger/` e atualizar os hashes e literais de pin dos testes de
-   `internal/generators/`.
-4. O PR fica verde.
+3. No mesmo PR, atualizar a linha da action em `internal/generators/action_pins.go`. Se a mudança
+   de pin foi feita à mão e não editou `.github/workflows/trackfw-gate.yml` e
+   `trackfw-validate.yml`, editar também os dois.
+4. O PR fica verde. Os goldens e os hashes dos testes normalizam o pin para `PIN(owner/repo)`, então
+   nenhum deles repete o SHA e nenhum precisa ser editado.
 
 O mesmo teste exige a forma SHA, com um único pin por action, para as actions que só existem nos
-workflows deste repositório.
+workflows deste repositório. Duas referências são aceitas sem SHA de commit:
+
+- `docker://` somente com digest (`@sha256:<64 hex>`). Por tag é referência mutável, e o teste
+  reprova.
+- `./` somente como `uses:` de job (reusable workflow) apontando para um `.yml`/`.yaml` direto em
+  `./.github/workflows/`, que o teste lê. Outra action local reprova, porque o `action.yml` dela não
+  é verificado.
+
+O teste também reprova um workflow com CR isolado, U+0085, U+2028 ou U+2029.
 
 **O que o `update` não preserva:** um `uses:` editado à mão nos workflows gerenciados é reescrito
 com o pin da tabela. Um consumidor com SHA mais novo que o da tabela volta para o da tabela.
+
+**Projeto com os dois workflows:** o `update` atualiza os dois. O D2 da `ADR-2026-09-29` impede
+apenas a **criação** do segundo (adendo de 2026-12-30): com `trackfw-validate.yml` presente e
+`trackfw-gate.yml` ausente, o `gate.yml` não é criado. Symlink no lugar do `gate.yml` não conta como
+arquivo existente, e nada é escrito através dele.
 
 #### Assimetria residual — `init` do Python sem `--ci`/`--hooks` (fora de escopo)
 
@@ -8682,8 +8695,9 @@ imprevisivelmente — um portão que parece fechado sem estar.
 > ⚠️ **Atualização 2026-09-29 (`ADR-2026-09-29`, D2 — fechado em ambos os lados pelo ML-1D):** o
 > parágrafo acima descreve o estado que produziu o defeito do PR #241, e está no passado de
 > propósito. Desde a `ADR-2026-09-29`:
-> - `init` e `update` **não** escrevem `trackfw-gate.yml` quando `trackfw-validate.yml` já existe
->   como arquivo regular (ML-1A, `generateGitHubActionsWorkflow`, `scaffold.go`).
+> - `init` e `update` **não** criam `trackfw-gate.yml` quando `trackfw-validate.yml` já existe
+>   como arquivo regular (ML-1A, `generateGitHubActionsWorkflow`, `scaffold.go`). Um
+>   `trackfw-gate.yml` que já existe como arquivo regular é atualizado (adendo de 2026-12-30).
 > - `discover --init` **não** escreve `trackfw-validate.yml` quando `trackfw-gate.yml` já existe
 >   como arquivo regular (ML-1D, `writeCIWorkflow`, `discover.go`). Simetria com o ponto anterior —
 >   a assimetria (só um lado guardava) era o defeito.

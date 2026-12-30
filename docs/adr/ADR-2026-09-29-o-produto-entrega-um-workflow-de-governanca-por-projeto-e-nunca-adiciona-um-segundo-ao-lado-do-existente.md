@@ -134,6 +134,10 @@ escrito. Se o `trackfw-gate.yml` já existe como arquivo regular, o `update` o a
 **adiciona** um segundo"), o D3 (quem tem os dois mantém os dois) e o ADR-2026-08-27 (propriedade pelo caminho). O aviso de
 duplicação do `doctor` continua.
 
+**Limite.** Isso vale para projeto com `ci: github-actions`. Sem a chave, ou com outro valor, o projeto não delegou o CI ao
+trackfw: o `update` não escreve o `trackfw-gate.yml`, e o `doctor` não o compara. O `trackfw-validate.yml` é atualizado pela
+presença em disco, como já era.
+
 ## Linked REQ
 
 REQ: `docs/req/REQ-2026-09-02-init-e-discover-geram-dois-workflows-que-rodam-a-mesma-validacao-com-instaladores-diferentes.md`

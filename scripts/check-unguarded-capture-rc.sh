@@ -85,7 +85,7 @@
 #      É a classe que mais confunde filtro automático: o `|| true` EXISTE, mas
 #      fora do corpo. Também entram aqui `&&`, e a substituição usada como
 #      CONDIÇÃO (`if v=$( … ); then`), onde o rc é consumido pelo `if`.
-#      Sítios reais: check-ci-workflow-pin-parity.sh (dois `rv=$(grep …) || true`).
+#      (check-ci-workflow-pin-parity.sh::check_pinned_action guarda DENTRO do `$( )`.)
 #
 #   3  `pipefail` NÃO ATRAVESSA A FRONTEIRA DO ESCOPO — corpo em `bash -c`/`sh -c`.
 #      SINTÁTICA (via segmentação de escopo acima). `SHELLOPTS` não é exportado

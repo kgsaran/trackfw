@@ -357,7 +357,7 @@ fi
 # lia blobs históricos via `git`, pinados no commit "feat(roadmap): template escreve a forma
 # canonica de status e ensina a legenda (ML-2A)" desta mesma branch, sha curto a4e8f35): o job
 # `parity` do CI reprovava com "fatal: Not a valid object name a4e8f35" por dois motivos
-# independentes. (a) `actions/checkout@v7` usa `fetch-depth: 1` — nenhum SHA histórico é
+# independentes. (a) `actions/checkout` usa `fetch-depth: 1` por padrão — nenhum SHA histórico é
 # alcançável no clone raso do CI. (b) a4e8f35 é commit DESTA branch, confirmado não-ancestral
 # de origin/main; o projeto faz squash-merge, então o SHA vira órfão no merge e o gate
 # quebraria na main permanentemente — `fetch-depth: 0` não corrige, só adia a falha por horas

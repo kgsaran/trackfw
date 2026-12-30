@@ -3,6 +3,7 @@ package generators
 import (
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -23,6 +24,26 @@ type actionUse struct {
 
 var shaRef = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
+// digestPinnedImage is the only `docker://` form that is immutable.
+var digestPinnedImage = regexp.MustCompile(`^docker://[^@]+@sha256:[0-9a-f]{64}$`)
+
+// unsupportedLineBreaks are characters the YAML parser counts as line breaks and a
+// split on "\n" does not. Any of them would make the line read for the version
+// comment differ from the line the parser reports.
+const unsupportedLineBreaks = "\r\u0085\u2028\u2029"
+
+// pinHint is logged when the coupling with this repository's workflows fails.
+const pinHint = `to update a pin, edit internal/generators/action_pins.go (and the workflows under .github/workflows); ` +
+	`see docs/cli-parity.md, section "Actions fixadas por SHA"`
+
+// isLocalReusableWorkflow reports whether a job-level `uses:` points at a file that
+// loadWorkflows reads: a YAML file directly inside .github/workflows.
+func isLocalReusableWorkflow(value string) bool {
+	clean := path.Clean(value)
+	ext := strings.ToLower(path.Ext(clean))
+	return path.Dir(clean) == ".github/workflows" && (ext == ".yml" || ext == ".yaml")
+}
+
 // resolveAlias follows YAML aliases (`- *step`) to the anchored node.
 func resolveAlias(n *yaml.Node) *yaml.Node {
 	for n != nil && n.Kind == yaml.AliasNode {
@@ -39,7 +60,7 @@ func mappingValues(n *yaml.Node, key string) []*yaml.Node {
 	}
 	var out []*yaml.Node
 	for i := 0; i+1 < len(n.Content); i += 2 {
-		if n.Content[i].Value == key {
+		if resolveAlias(n.Content[i]).Value == key {
 			out = append(out, resolveAlias(n.Content[i+1]))
 		}
 	}
@@ -50,11 +71,16 @@ func mappingValues(n *yaml.Node, key string) []*yaml.Node {
 // jobs.<id>.steps[*].uses) and checks its form. The YAML parser decides what is a
 // `uses:`, so comments and `run:` blocks are never counted; the source line decides
 // the version comment, which the parser discards. A `uses:` the parser finds and the
-// source line does not confirm is a violation, never a skip. Only "./" and
-// "docker://" references are not external.
+// source line does not confirm is a violation, never a skip. Two references are
+// accepted without a SHA: a `docker://` image pinned by digest, and a job-level
+// "./" reusable workflow inside .github/workflows. Any other local action is a
+// violation, because its action.yml is not read.
 func scanActionUses(name, content string) (uses []actionUse, violations []string) {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	lines := strings.Split(content, "\n")
+	if strings.ContainsAny(content, unsupportedLineBreaks) {
+		return nil, []string{name + ": unsupported line break character (lone CR, U+0085, U+2028 or U+2029)"}
+	}
 
 	var doc yaml.Node
 	if err := yaml.Unmarshal([]byte(content), &doc); err != nil {
@@ -64,7 +90,16 @@ func scanActionUses(name, content string) (uses []actionUse, violations []string
 		return nil, nil
 	}
 
-	var values []*yaml.Node
+	type usesValue struct {
+		*yaml.Node
+		jobLevel bool
+	}
+	var values []usesValue
+	add := func(jobLevel bool, nodes []*yaml.Node) {
+		for _, n := range nodes {
+			values = append(values, usesValue{n, jobLevel})
+		}
+	}
 	for _, jobs := range mappingValues(doc.Content[0], "jobs") {
 		if jobs == nil || jobs.Kind != yaml.MappingNode {
 			continue
@@ -74,7 +109,7 @@ func scanActionUses(name, content string) (uses []actionUse, violations []string
 			if len(mappingValues(job, "<<")) > 0 {
 				violations = append(violations, fmt.Sprintf("%s:%d: YAML merge key in a job cannot be verified", name, job.Line))
 			}
-			values = append(values, mappingValues(job, "uses")...)
+			add(true, mappingValues(job, "uses"))
 			for _, steps := range mappingValues(job, "steps") {
 				if steps == nil || steps.Kind != yaml.SequenceNode {
 					continue
@@ -84,7 +119,7 @@ func scanActionUses(name, content string) (uses []actionUse, violations []string
 					if len(mappingValues(step, "<<")) > 0 {
 						violations = append(violations, fmt.Sprintf("%s:%d: YAML merge key in a step cannot be verified", name, step.Line))
 					}
-					values = append(values, mappingValues(step, "uses")...)
+					add(false, mappingValues(step, "uses"))
 				}
 			}
 		}
@@ -92,11 +127,21 @@ func scanActionUses(name, content string) (uses []actionUse, violations []string
 
 	for _, v := range values {
 		value := v.Value
-		if strings.HasPrefix(value, "./") || strings.HasPrefix(value, "docker://") {
+		if digestPinnedImage.MatchString(value) {
 			continue
 		}
 		where := fmt.Sprintf("%s:%d", name, v.Line)
-		path, ref, found := strings.Cut(value, "@")
+		if strings.HasPrefix(value, "docker://") {
+			violations = append(violations, fmt.Sprintf("%s: %q is not pinned to an image digest (@sha256:<64 hex>)", where, value))
+			continue
+		}
+		if strings.HasPrefix(value, "./") {
+			if !v.jobLevel || !isLocalReusableWorkflow(value) {
+				violations = append(violations, fmt.Sprintf("%s: local action %q: its action.yml is not verified; only a job-level reusable workflow in ./.github/workflows/ is accepted", where, value))
+			}
+			continue
+		}
+		action, ref, found := strings.Cut(value, "@")
 		if !found || !shaRef.MatchString(ref) {
 			violations = append(violations, fmt.Sprintf("%s: %q is not pinned to a 40-hex commit SHA", where, value))
 			continue
@@ -112,7 +157,7 @@ func scanActionUses(name, content string) (uses []actionUse, violations []string
 			violations = append(violations, fmt.Sprintf("%s: %q lacks a \"# vX.Y.Z\" version comment on its line", where, value))
 			continue
 		}
-		uses = append(uses, actionUse{Where: where, Path: path, SHA: ref, Tag: m[1]})
+		uses = append(uses, actionUse{Where: where, Path: action, SHA: ref, Tag: m[1]})
 	}
 	return uses, violations
 }
@@ -172,22 +217,25 @@ func checkActionPins(files map[string]string, table map[string]actionPin) []stri
 	return violations
 }
 
-// loadWorkflows reads every *.yml and *.yaml in dir. A missing or empty directory is
-// an error, so the coupling test can never pass by reading nothing.
+// loadWorkflows reads every .yml and .yaml file in dir, matching the extension
+// case-insensitively. A missing or empty directory is an error, so the coupling test
+// can never pass by reading nothing.
 func loadWorkflows(dir string) (map[string]string, error) {
 	files := map[string]string{}
-	for _, pattern := range []string{"*.yml", "*.yaml"} {
-		matches, err := filepath.Glob(filepath.Join(dir, pattern))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range entries {
+		ext := strings.ToLower(filepath.Ext(e.Name()))
+		if e.IsDir() || (ext != ".yml" && ext != ".yaml") {
+			continue
+		}
+		data, err := os.ReadFile(filepath.Join(dir, e.Name()))
 		if err != nil {
 			return nil, err
 		}
-		for _, m := range matches {
-			data, err := os.ReadFile(m)
-			if err != nil {
-				return nil, err
-			}
-			files[filepath.Base(m)] = string(data)
-		}
+		files[e.Name()] = string(data)
 	}
 	if len(files) == 0 {
 		return nil, fmt.Errorf("no workflow files in %s", dir)
@@ -202,8 +250,12 @@ func TestActionPins_RepositoryWorkflowsAreCoupled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, v := range checkActionPins(files, actionPins) {
+	violations := checkActionPins(files, actionPins)
+	for _, v := range violations {
 		t.Error(v)
+	}
+	if len(violations) > 0 {
+		t.Log(pinHint)
 	}
 }
 
@@ -225,7 +277,8 @@ func TestActionPins_CheckerRejects(t *testing.T) {
 		{"clean CRLF", strings.ReplaceAll(steps(base), "\n", "\r\n"), ""},
 		{"clean quoted", steps(`- uses: "actions/checkout@` + strings.Repeat("a", 40) + `" # v7.0.1`), ""},
 		{"clean key without hyphen", steps("- name: x", "  uses: "+good), ""},
-		{"local and docker are not external", steps(base, "- uses: ./.github/actions/x", "- uses: docker://alpine:3"), ""},
+		{"docker image by digest", steps(base, "- uses: docker://alpine@sha256:"+strings.Repeat("d", 64)), ""},
+		{"local reusable workflow", steps(base) + "  r:\n    uses: ./.github/workflows/x.yml\n", ""},
 		{"run block and comments are not uses", steps(base, "# uses: a/b@v1", "- run: |", "    uses: a/b@v1"), ""},
 		{"alias of a pinned step", steps("- &s", "  uses: "+good, "- *s"), ""},
 
@@ -245,6 +298,21 @@ func TestActionPins_CheckerRejects(t *testing.T) {
 		{"merge key in a job", "x-job: &y\n  uses: o/r/.github/workflows/x.yml@v1\n" + steps(base) + "  r:\n    <<: *y\n", "merge key in a job"},
 		{"zero external uses", steps("- run: true"), "no pinned external uses"},
 		{"table action absent", steps("- uses: a/b@" + other + " # v1.0.0"), "table action actions/checkout appears in no workflow"},
+
+		{"alias as uses key", steps(base, "- name: &k uses", `  run: "true"`, "- *k : a/b@main"), "not pinned"},
+		{"alias as steps key", "env:\n  A: &k steps\n" + steps(base) + "  r:\n    *k :\n      - uses: a/b@main\n", "not pinned"},
+		{"alias as jobs key", "env:\n  A: &k jobs\n*k :\n  j:\n    steps:\n      - uses: a/b@main\n", "not pinned"},
+		{"docker image by tag", steps(base, "- uses: docker://alpine:3"), "image digest"},
+		{"docker image with short digest", steps(base, "- uses: docker://alpine@sha256:abc123"), "image digest"},
+		{"local composite action", steps(base, "- uses: ./.github/actions/x"), "action.yml is not verified"},
+		{"local action escaping the workflows dir", steps(base) + "  r:\n    uses: ./.github/workflows/../actions/x.yml\n", "action.yml is not verified"},
+		{"step-level local action under workflows", steps(base, "- uses: ./.github/workflows/foo"), "action.yml is not verified"},
+		{"step-level local action named like a workflow", steps(base, "- uses: ./.github/workflows/x.yml"), "action.yml is not verified"},
+		{"U+2028 shifting the version comment line", "# a\u2028\u2028\n" + steps("- uses: actions/checkout@"+strings.Repeat("a", 40)+" # v6.0.0", "  env:", "    uses: "+good), "unsupported line break"},
+		{"U+2029", steps(base, "# a\u2029"), "unsupported line break"},
+		{"U+0085", steps(base, "# a\u0085"), "unsupported line break"},
+		{"lone CR", steps(base, "# a\r# b"), "unsupported line break"},
+		{"invalid YAML", "jobs:\n  j: [unclosed\n", "invalid YAML"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -269,6 +337,26 @@ func TestActionPins_LoaderFailsWithoutWorkflows(t *testing.T) {
 	}
 	if _, err := loadWorkflows(dir); err == nil {
 		t.Error("empty directory: want error")
+	}
+}
+
+func TestActionPins_LoaderReadsUppercaseExtensions(t *testing.T) {
+	dir := t.TempDir()
+	content := "jobs:\n  j:\n    steps:\n      - uses: a/b@v1\n"
+	for _, name := range []string{"upper.YML", "mixed.Yaml"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, err := loadWorkflows(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := strings.Join(checkActionPins(files, nil), "\n")
+	for _, name := range []string{"upper.YML", "mixed.Yaml"} {
+		if !strings.Contains(got, name+`:4: "a/b@v1" is not pinned`) {
+			t.Errorf("%s was not checked; violations: %q", name, got)
+		}
 	}
 }
 
@@ -359,7 +447,7 @@ func TestActionPins_ManagedWorkflowsEqualProducerTemplate(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got := strings.ReplaceAll(string(data), "\r\n", "\n"); got != want {
-			t.Errorf("%s differs from the producer template\n--- template ---\n%s\n--- disk ---\n%s", name, want, got)
+			t.Errorf("%s differs from the producer template\n--- template ---\n%s\n--- disk ---\n%s\n%s", name, want, got, pinHint)
 		}
 	}
 }

@@ -28,8 +28,9 @@ var CurrentGOOS = runtime.GOOS
 // GitHubActionsWorkflowPath (trackfw-gate.yml, written by init/update).
 // ADR-2026-09-29 decides that the product delivers ONE governance workflow per project:
 // when this file already exists, generateGitHubActionsWorkflow (scaffold.go) does NOT
-// write trackfw-gate.yml (D2). A project that already has both keeps both until the
-// consumer acts (D3) — the doctor names that case via ML-1B.
+// create trackfw-gate.yml (D2). A project that already has both keeps both until the
+// consumer acts (D3), and both are kept up to date (addendum of 2026-12-30) — the
+// doctor names that case via ML-1B.
 const DiscoverGitHubActionsWorkflowPath = ".github/workflows/trackfw-validate.yml"
 
 // BuildDiscoverGitHubActionsWorkflowContent returns the template content trackfw writes
@@ -365,7 +366,7 @@ func RunScaffoldDoctor(projectRoot string) ([]integrations.DoctorFinding, error)
 			if f != nil {
 				// D4 (ADR-2026-09-29): suppress scaffold-missing for trackfw-gate.yml when
 				// trackfw-validate.yml is already present as a regular file. The generator
-				// (generateGitHubActionsWorkflow, scaffold.go) no longer writes gate.yml in
+				// (generateGitHubActionsWorkflow, scaffold.go) does not create gate.yml in
 				// that case (D2), so absence of gate.yml is expected — not a finding.
 				// A stale gate.yml (scaffold-divergent) is never suppressed: the file exists
 				// and must be kept current for the project's branch-protection contract.
