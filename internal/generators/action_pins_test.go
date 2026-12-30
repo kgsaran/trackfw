@@ -9,6 +9,8 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"unicode/utf16"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 )
@@ -25,7 +27,7 @@ type actionUse struct {
 var shaRef = regexp.MustCompile(`^[0-9a-f]{40}$`)
 
 // digestPinnedImage is the only `docker://` form that is immutable.
-var digestPinnedImage = regexp.MustCompile(`^docker://[^@]+@sha256:[0-9a-f]{64}$`)
+var digestPinnedImage = regexp.MustCompile(`^docker://[^@\s]+@sha256:[0-9a-f]{64}$`)
 
 // unsupportedLineBreaks are characters the YAML parser counts as line breaks and a
 // split on "\n" does not. Any of them would make the line read for the version
@@ -74,8 +76,13 @@ func mappingValues(n *yaml.Node, key string) []*yaml.Node {
 // source line does not confirm is a violation, never a skip. Two references are
 // accepted without a SHA: a `docker://` image pinned by digest, and a job-level
 // "./" reusable workflow inside .github/workflows. Any other local action is a
-// violation, because its action.yml is not read.
+// violation, because its action.yml is not read. Content that is not UTF-8 text is
+// rejected first: the parser decodes UTF-16 and the line split does not, so the two
+// would read different lines.
 func scanActionUses(name, content string) (uses []actionUse, violations []string) {
+	if !utf8.ValidString(content) || strings.ContainsRune(content, 0) {
+		return nil, []string{name + ": not UTF-8 text"}
+	}
 	content = strings.ReplaceAll(content, "\r\n", "\n")
 	lines := strings.Split(content, "\n")
 	if strings.ContainsAny(content, unsupportedLineBreaks) {
@@ -259,6 +266,40 @@ func TestActionPins_RepositoryWorkflowsAreCoupled(t *testing.T) {
 	}
 }
 
+// utf16Workflow encodes s as UTF-16 with a byte order mark, little or big endian.
+func utf16Workflow(s string, bigEndian bool) string {
+	var out []byte
+	for _, u := range utf16.Encode([]rune("\ufeff" + s)) {
+		hi, lo := byte(u>>8), byte(u)
+		if bigEndian {
+			out = append(out, hi, lo)
+		} else {
+			out = append(out, lo, hi)
+		}
+	}
+	return string(out)
+}
+
+// forgedUTF16Workflow hides the ASCII line forged in the raw bytes of a UTF-16 comment.
+// The parser reads real; a split of the raw bytes on "\n" finds forged on raw line 5:
+// the two U+0A0A after "#" hold four 0x0A bytes. forged must not contain "(" or ")",
+// which can pair into U+2028 or U+2029.
+func forgedUTF16Workflow(forged, real string, bigEndian bool) string {
+	raw := forged + "\n"
+	if len(raw)%2 != 0 {
+		raw = forged + " \n"
+	}
+	comment := []rune{'#', 0x0a0a, 0x0a0a}
+	for i := 0; i < len(raw); i += 2 {
+		if bigEndian {
+			comment = append(comment, rune(raw[i])<<8|rune(raw[i+1]))
+		} else {
+			comment = append(comment, rune(raw[i+1])<<8|rune(raw[i]))
+		}
+	}
+	return utf16Workflow(string(comment)+"\n"+real, bigEndian)
+}
+
 func TestActionPins_CheckerRejects(t *testing.T) {
 	table := map[string]actionPin{"actions/checkout": {SHA: strings.Repeat("a", 40), Tag: "v7.0.1"}}
 	good := "actions/checkout@" + strings.Repeat("a", 40) + " # v7.0.1"
@@ -267,6 +308,8 @@ func TestActionPins_CheckerRejects(t *testing.T) {
 		return "jobs:\n  j:\n    steps:\n      " + strings.Join(lines, "\n      ") + "\n"
 	}
 	base := "- uses: " + good
+	forged := "      - uses: " + good
+	stale := steps("- uses: actions/checkout@" + strings.Repeat("a", 40) + " # v6.0.0")
 
 	cases := []struct {
 		name    string
@@ -281,6 +324,7 @@ func TestActionPins_CheckerRejects(t *testing.T) {
 		{"local reusable workflow", steps(base) + "  r:\n    uses: ./.github/workflows/x.yml\n", ""},
 		{"run block and comments are not uses", steps(base, "# uses: a/b@v1", "- run: |", "    uses: a/b@v1"), ""},
 		{"alias of a pinned step", steps("- &s", "  uses: "+good, "- *s"), ""},
+		{"clean with UTF-8 BOM", "\ufeff" + steps(base), ""},
 
 		{"SHA differs from table", steps("- uses: actions/checkout@" + other + " # v7.0.1"), "differs from the actionPins table"},
 		{"comment differs from table", steps("- uses: actions/checkout@" + strings.Repeat("a", 40) + " # v7.0.2"), "version comment v7.0.2 differs"},
@@ -313,6 +357,14 @@ func TestActionPins_CheckerRejects(t *testing.T) {
 		{"U+0085", steps(base, "# a\u0085"), "unsupported line break"},
 		{"lone CR", steps(base, "# a\r# b"), "unsupported line break"},
 		{"invalid YAML", "jobs:\n  j: [unclosed\n", "invalid YAML"},
+		{"UTF-16 clean", utf16Workflow(steps(base), false), "not UTF-8 text"},
+		{"UTF-16 tag reference", utf16Workflow(steps(base, "- uses: a/b@v1"), false), "not UTF-8 text"},
+		{"UTF-16 with U+2028", utf16Workflow("# a\u2028\u2028\n"+stale, false), "not UTF-8 text"},
+		{"UTF-16LE forged version line", forgedUTF16Workflow(forged, stale, false), "not UTF-8 text"},
+		{"UTF-16BE forged version line", forgedUTF16Workflow(forged, stale, true), "not UTF-8 text"},
+		{"NUL byte", steps(base, "# a\x00"), "not UTF-8 text"},
+		{"docker image with space before digest", steps(base, "- uses: docker://alpine:latest x@sha256:"+strings.Repeat("d", 64)), "image digest"},
+		{"docker image with argument before digest", steps(base, "- uses: docker://evil:latest --platform=@sha256:"+strings.Repeat("d", 64)), "image digest"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

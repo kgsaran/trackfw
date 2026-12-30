@@ -425,6 +425,21 @@ func RunScaffoldDoctor(projectRoot string) ([]integrations.DoctorFinding, error)
 			validateRelPath,
 			validateRelPath,
 		)
+		// Without `ci: github-actions`, update refreshes only validate.yml, so the
+		// advice above would remove the one workflow that is still maintained
+		// (ADR-2026-09-29, addendum of 2026-12-30).
+		if cfg.CI != "github-actions" {
+			remedy = fmt.Sprintf(
+				"%s (job: governance-install-script) and %s (job: governance-go-install) both run `trackfw validate`. "+
+					"Without `ci: github-actions` in trackfw.yaml, `trackfw update` updates only %s. "+
+					"Either declare `ci: github-actions` so that %s is managed too, or remove %s. "+
+					"Before removing any of them, verify that its job is NOT in your repository's required_status_checks: "+
+					"the product cannot check this for you.",
+				GitHubActionsWorkflowPath, validateRelPath,
+				validateRelPath,
+				GitHubActionsWorkflowPath, GitHubActionsWorkflowPath,
+			)
+		}
 		findings = append(findings, integrations.DoctorFinding{
 			FindingKind: integrations.DoctorScaffoldWorkflowDuplicated,
 			Destination: validateRelPath,

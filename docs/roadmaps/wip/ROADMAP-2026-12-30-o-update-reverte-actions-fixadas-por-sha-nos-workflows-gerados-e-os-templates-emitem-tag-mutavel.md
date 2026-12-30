@@ -157,7 +157,7 @@ bash scripts/check-unguarded-capture-rc.sh
 UTF-16), que é a mesma causa do B3 e vai para o ML-2E.
 
 ### ML-2E — Corretivo final: UTF-16, digest com espaço e remédio do doctor
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** apolo-tf
 **Dependencies:** ML-2D.
 **Files affected:** `internal/generators/action_pins_test.go`, `internal/generators/scaffold_doctor.go`, `internal/generators/scaffold_doctor_ci_key_test.go`, `internal/generators/scaffold_doctor_test.go`, `docs/cli-parity.md`
@@ -165,8 +165,11 @@ UTF-16), que é a mesma causa do B3 e vai para o ML-2E.
 **Resíduo aceito (R3, R5 e FIFO):** já existiam antes deste trabalho e têm outra causa, o tratamento de arquivo não regular ou com
 hardlink. O git não transporta hardlink nem FIFO. Nenhum deles deixa action mutável.
 **Acceptance criteria:**
-- [ ] Os cinco vetores UTF-16 e os dois de `docker://` com espaço reprovam em `TestActionPins_CheckerRejects`
-- [ ] Sem `ci: github-actions`, o aviso de duplicação não manda remover o único workflow que o `update` mantém
+- [x] Os cinco vetores UTF-16 e os dois de `docker://` com espaço reprovam em `TestActionPins_CheckerRejects`
+- [x] Sem `ci: github-actions`, o aviso de duplicação não manda remover o único workflow que o `update` mantém
+
+**Auditoria do arquiteto (2026-12-30):** aprovado. Mutações por overlay: sem a recusa de encoding, com o digest frouxo e sem
+resolver alias na chave, o teste reprova nos casos esperados.
 
 ## Wave 3 — Fechamento
 > Dependencies: Wave 2.

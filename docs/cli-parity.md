@@ -8443,7 +8443,7 @@ por caminho, não por manifesto (ADR-2026-08-27).
 | `scaffold-divergent` | artefato de scaffold existe em disco mas o conteúdo difere do template que o binário atual geraria | `trackfw update` — a mensagem é neutra quanto à culpa (AC16): não há stamp de versão no artefato, então nem o binário nem o projeto podem ser identificados como o lado defasado |
 | `scaffold-missing` | artefato de scaffold que deveria existir está ausente do disco | `trackfw update` |
 | `scaffold-wrong-mode` | artefato de scaffold existe com conteúdo correto, mas o bit de execução do owner está ausente (`mode & 0o100 == 0`) em um artefato que deve ser executável | `trackfw update` — o `update` restaura o conteúdo **e** o modo (ver AC9 abaixo) |
-| `scaffold-workflow-duplicated` | `trackfw-gate.yml` e `trackfw-validate.yml` estão ambos presentes como arquivos regulares — executam o mesmo `trackfw validate` com instaladores diferentes (`ADR-2026-09-29` D3). **Advisory, não bloqueante.** O `gate.yml` é o canônico; o consumidor decide se remove o `validate.yml` **após verificar** que `governance-go-install` não está nos `required_status_checks` do repositório (o produto não pode verificar isso) | Nenhum comando automático — a mensagem descreve o que verificar antes de remover `trackfw-validate.yml` manualmente |
+| `scaffold-workflow-duplicated` | `trackfw-gate.yml` e `trackfw-validate.yml` estão ambos presentes como arquivos regulares — executam o mesmo `trackfw validate` com instaladores diferentes (`ADR-2026-09-29` D3). **Advisory, não bloqueante.** Com `ci: github-actions`, o `gate.yml` é o canônico e o consumidor decide se remove o `validate.yml` **após verificar** que `governance-go-install` não está nos `required_status_checks` do repositório (o produto não pode verificar isso). Sem a chave, ou com outro valor, só o `validate.yml` é atualizado pelo `trackfw update` | Nenhum comando automático. Com `ci: github-actions`, a mensagem descreve o que verificar antes de remover `trackfw-validate.yml` manualmente. Sem `ci: github-actions`, ela dá duas saídas: declarar a chave para o `gate.yml` passar a ser gerenciado, ou remover o `gate.yml`; nos dois casos, só se remove um workflow depois de conferir que o job dele não está nos `required_status_checks` |
 
 As quatro classes acima têm `claim` zerado (`kind`, `item`, `target`, `surface`, `scope` = string vazia)
 — artefatos de scaffold nunca têm entrada no manifesto.
@@ -8489,7 +8489,8 @@ tabela.)
 
 🔴 **`scaffold-workflow-duplicated` é presença-em-disco, não `ci:` (#484).** O aviso do D3 sai
 sempre que `trackfw-gate.yml` **e** `trackfw-validate.yml` existem como arquivos regulares — **mesmo
-que o `trackfw.yaml` não declare `ci:`**. Até a #484 ele vivia dentro do `switch cfg.CI`, e um
+que o `trackfw.yaml` não declare `ci:`**. A chave `ci:` muda só o texto do remédio,
+não se o aviso sai. Até a #484 ele vivia dentro do `switch cfg.CI`, e um
 projeto com os dois arquivos e sem a chave nunca o recebia. Medido com três braços, mesmos dois
 arquivos no disco, mudando só a linha `ci:`:
 
@@ -8659,12 +8660,14 @@ workflows deste repositório. Duas referências são aceitas sem SHA de commit:
   `./.github/workflows/`, que o teste lê. Outra action local reprova, porque o `action.yml` dela não
   é verificado.
 
-O teste também reprova um workflow com CR isolado, U+0085, U+2028 ou U+2029.
+O teste também reprova um workflow que não seja texto UTF-8 (UTF-16, byte inválido ou NUL; BOM
+UTF-8 é aceito) e um workflow com CR isolado, U+0085, U+2028 ou U+2029.
 
 **O que o `update` não preserva:** um `uses:` editado à mão nos workflows gerenciados é reescrito
 com o pin da tabela. Um consumidor com SHA mais novo que o da tabela volta para o da tabela.
 
-**Projeto com os dois workflows:** o `update` atualiza os dois. O D2 da `ADR-2026-09-29` impede
+**Projeto com os dois workflows:** com `ci: github-actions`, o `update` atualiza os dois; sem a chave, só o
+`trackfw-validate.yml`. O D2 da `ADR-2026-09-29` impede
 apenas a **criação** do segundo (adendo de 2026-12-30): com `trackfw-validate.yml` presente e
 `trackfw-gate.yml` ausente, o `gate.yml` não é criado. Symlink no lugar do `gate.yml` não conta como
 arquivo existente, e nada é escrito através dele.
