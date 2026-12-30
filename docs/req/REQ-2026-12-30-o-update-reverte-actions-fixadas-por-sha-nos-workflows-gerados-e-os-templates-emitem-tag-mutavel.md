@@ -16,7 +16,7 @@ roadmap: "docs/roadmaps/wip/ROADMAP-2026-12-30-o-update-reverte-actions-fixadas-
 
 Issue #720. Os templates de `trackfw-gate.yml` e `trackfw-validate.yml` emitem `actions/checkout@v7` e
 `actions/setup-go@v7`. São tags mutáveis, em 6 sítios: `internal/generators/scaffold.go:1759,1792,1815` e
-`internal/generators/scaffold_doctor.go:113,131`. O consumidor (o CMDB, a partir do #1149 dele) fixa os `uses:` por SHA e
+`internal/generators/scaffold_doctor.go:113,131,155`. O consumidor (o CMDB, a partir do #1149 dele) fixa os `uses:` por SHA e
 reprova no pre-push qualquer `uses:` sem SHA. Cada `trackfw update` desfaz a fixação, e o pre-push dele reprova.
 
 A mesma causa aparece nos workflows deste repositório. Medido em 2026-12-30: são 86 `uses:` de 10 actions distintas, todos
