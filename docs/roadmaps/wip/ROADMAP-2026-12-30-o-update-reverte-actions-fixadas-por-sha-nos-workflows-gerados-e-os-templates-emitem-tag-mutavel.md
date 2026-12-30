@@ -2,7 +2,7 @@
 status: wip
 date: 2026-12-30
 req: "docs/req/REQ-2026-12-30-o-update-reverte-actions-fixadas-por-sha-nos-workflows-gerados-e-os-templates-emitem-tag-mutavel.md"
-squad: ""
+squad: "hades-tf, ares-tf, apolo-tf, hefesto-tf"
 ---
 
 # Roadmap: o update reverte actions fixadas por SHA nos workflows gerados, e os templates emitem tag mutável
@@ -11,38 +11,108 @@ squad: ""
 
 ## Context
 <!-- Derived from REQ: REQ-2026-12-30-o-update-reverte-actions-fixadas-por-sha-nos-workflows-gerados-e-os-templates-emitem-tag-mutavel.md -->
+Issue #720. Decisão: adendo de 2026-12-30 da ADR-2026-08-28 (D1–D4).
+
 REQ: docs/req/REQ-2026-12-30-o-update-reverte-actions-fixadas-por-sha-nos-workflows-gerados-e-os-templates-emitem-tag-mutavel.md
 
 ## Acceptance Criteria
-<!-- Consolidated criteria for this roadmap. Detail per ML in the waves below. -->
-- [ ]
-- [ ]
+- [ ] AC1–AC8 da REQ atendidos, cada um com evidência medida
+- [ ] Wave 0 auditada antes da Wave 1
+- [ ] `make quality` rc=0 com a máquina ociosa e CI verde
 
 ## Status Legend
 ⬜ Pending · 🔄 In progress · ✅ Done · ❌ Blocked
 
-## Wave 0 — Threat Model
+## Wave 0 — Threat model
 > Dependencies: none. Blocks all implementation.
 
-### ML-0A — Threat model for this roadmap
-**Status:** ⬜ Pending
-**Files affected:**
-**Actions:**
-1. Enumeration completeness — is the list of surfaces in this roadmap complete? Name what is missing, or show the list is closed. Do not limit the search to the files already named by the REQ — before declaring the list closed, search the repository for other places that emit the same artifact or the same pattern (for example, grep for the literal the final artifact contains).
-2. Threat model — who empties this Wave 0 without breaking any written rule, and how?
-3. Falsification targets in both directions — for each surface, what breaks when the behavior regresses, and what breaks when it regresses the opposite way?
-4. Declared residual — what this design accepts not covering.
+### ML-0A — Threat model dos pins por SHA
+**Status:** ✅ Done
+**Agente:** hades-tf
+**Files affected:** `docs/seguranca/2026-12-30-wave0-actions-por-sha.md`
+**Actions:** enumeração fechada dos sítios que emitem ou verificam `uses:`, ameaças medidas, alvos de falsificação nos dois
+sentidos, resíduo declarado e contrato para a Wave 1.
 **Acceptance criteria:**
-- [ ] The four sections above answered with evidence, not a one-line assertion
-- [ ] No implementation line written for this ML
-
+- [x] A matriz tem fontes no formato arquivo:linha
+- [x] As ameaças estão respondidas com evidência
+- [x] Nenhuma linha de produto escrita
 **Wave gates:**
 ```bash
-# Wave 0 gate — replace this placeholder with a project-specific check before
-# marking ML-0A done. Do not remove the gate; replace its command (AC13).
-# each line runs as a separate sh -c — see docs/cli-parity.md rule 5
-exit 1  # placeholder gate fails closed until ML-0A replaces it — see docs/cli-parity.md
+test -s docs/seguranca/2026-12-30-wave0-actions-por-sha.md
 ```
 
-## Wave 1 — Implementation (derived from REQ criteria)
-> Dependencies: none
+**Auditoria do arquiteto (2026-12-30):** aprovada com 8 correções, registradas no fim do documento da Wave 0. A principal: o
+pin do pypa é a tag `v1.14.3`, e não um HEAD sem tag. A enumeração achou um sexto sítio, `scaffold_doctor.go:155`.
+
+## Wave 1 — Implementação
+> Dependencies: Wave 0 auditada. É sequencial porque o ML-1B regenera dois workflows que o ML-1A também edita, e o teste de
+> acoplamento do ML-1B lê os workflows que o ML-1A entrega.
+
+### ML-1A — Workflows deste repositório por SHA e Dependabot
+**Status:** 🔄 In progress
+**Agente:** ares-tf
+**Files affected:** `.github/workflows/check-annotations.yml`, `.github/workflows/deploy-docs.yml`, `.github/workflows/pr-closing-keyword.yml`, `.github/workflows/quality.yml`, `.github/workflows/release.yml`, `.github/workflows/trackfw-gate.yml`, `.github/workflows/trackfw-validate.yml`, `.github/workflows/windows-census.yml`, `.github/workflows/windows-probe.yml`, `.github/dependabot.yml`
+**Contrato (SHAs medidos por dois caminhos em 2026-12-30; o executor mede de novo):**
+
+| Action | SHA | Tag exata |
+|---|---|---|
+| `actions/checkout` | `3d3c42e5aac5ba805825da76410c181273ba90b1` | v7.0.1 |
+| `actions/setup-go` | `d8cbb8045d7f43706b9177cceb36c1f91a6644d5` | v7.1.0 |
+| `actions/setup-node` | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` | v7.2.0 |
+| `actions/setup-python` | `6d4fd22b20465ccc0f7354476588e8df7c9ca0e0` | v7.1.0 |
+| `actions/upload-artifact` | `ea165f8d65b6e75b540449e92b4886f43607fa02` | v4.6.2 |
+| `actions/download-artifact` | `d3f86a106a0bac45b974a628896c90dbdf5c8093` | v4.3.0 |
+| `actions/deploy-pages` | `368f82528645a54fb793d4d04e342629a3f51346` | v5.0.1 |
+| `actions/upload-pages-artifact` | `184611a949513b20f61dfa428290541c8711cfdf` | v5.0.1 |
+| `goreleaser/goreleaser-action` | `a4f02ab5355a589de60d917a659ce617ed19b3de` | v7.3.0 |
+| `pypa/gh-action-pypi-publish` | `7245906fb61fa33a13554f9d5fb856fe61758086` | v1.14.3 |
+
+Só a referência do `uses:` muda. Nenhuma major sobe.
+**Acceptance criteria:**
+- [ ] AC3 e AC5 da REQ
+- [ ] O diff dos workflows só tem linhas `uses:`
+
+### ML-1B — Tabela única de pins, templates, teste de acoplamento e contratos
+**Status:** ⬜ Pending
+**Agente:** apolo-tf
+**Dependencies:** ML-1A.
+**Files affected:** `internal/generators/action_pins.go`, `internal/generators/action_pins_test.go`, `internal/generators/scaffold.go`, `internal/generators/scaffold_doctor.go`, `internal/generators/ci_workflow_version_pin_test.go`, `internal/generators/scaffold_doctor_test.go`, `internal/generators/consumer_install_test.go`, `internal/generators/testdata/ci-trigger/`, `scripts/check-ci-workflow-pin-parity.sh`, `.github/workflows/trackfw-gate.yml`, `.github/workflows/trackfw-validate.yml`, `docs/cli-parity.md`
+**Contrato:** o §Z do documento da Wave 0 (Z4–Z9), com as correções 2–8 da auditoria.
+**Acceptance criteria:**
+- [ ] AC1, AC2, AC4, AC6 e AC7 da REQ, cada teste novo com a frase de reconciliação
+- [ ] `docs/cli-parity.md` documenta a forma do pin e como ele se atualiza
+**Wave gates:**
+```bash
+test -s .github/dependabot.yml
+go build ./...
+go test ./internal/generators/ ./internal/discover/ ./internal/validator/ ./internal/commands/ ./internal/pathguard/ -count=1
+bash scripts/check-ci-workflow-pin-parity.sh
+```
+
+## Wave 2 — Red team e qualidade
+> Dependencies: Wave 1.
+
+### ML-2A — Red team
+**Status:** ⬜ Pending
+**Agente:** hades-tf
+**Files affected:** `docs/seguranca/2026-12-30-redteam-actions-por-sha.md`
+**Acceptance criteria:**
+- [ ] O teste de acoplamento foi reimplementado a partir da leitura e falsificado nos dois sentidos
+
+### ML-2B — Revisão de qualidade
+**Status:** ⬜ Pending
+**Agente:** hefesto-tf
+**Files affected:** `docs/qualidade/2026-12-30-revisao-actions-por-sha.md`
+**Acceptance criteria:**
+- [ ] Achados classificados; os bloqueantes viram ML corretivo
+
+## Wave 3 — Fechamento
+> Dependencies: Wave 2.
+
+### ML-3A — `make quality`, CI e nota de release
+**Status:** ⬜ Pending
+**Agente:** zeus-tf
+**Files affected:** `docs/roadmaps/`, `docs/req/`
+**Acceptance criteria:**
+- [ ] `make quality` rc=0 e CI verde
+- [ ] O PR leva `Closes #720` e avisa que o doctor acusa `scaffold-divergent` em quem ainda tem `@v7` até rodar `trackfw update`
