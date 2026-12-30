@@ -123,7 +123,7 @@ qualidade nenhum. O N2 foi reproduzido pelo arquiteto e entra no corretivo, porq
 **Status:** ✅ Done
 **Agente:** apolo-tf
 **Dependencies:** ML-2A, ML-2B.
-**Files affected:** `internal/generators/action_pins_test.go`, `internal/generators/ci_trigger_test.go`, `internal/generators/testdata/ci-trigger/`, `internal/generators/consumer_install_test.go`, `internal/generators/scaffold_doctor_test.go`, `internal/generators/ci_workflow_version_pin_test.go`, `internal/generators/scaffold.go`, `internal/generators/scaffold_doctor.go`, `internal/generators/scaffold_test.go`, `scripts/check-ci-workflow-pin-parity.sh`, `scripts/check-unguarded-capture-rc.sh`, `scripts/check-roadmap-barrier-contract.sh`, `.github/workflows/quality.yml`, `docs/cli-parity.md`
+**Files affected:** `internal/generators/action_pins_test.go`, `internal/generators/ci_trigger_test.go`, `internal/generators/testdata/ci-trigger/`, `internal/generators/consumer_install_test.go`, `internal/generators/scaffold_doctor_test.go`, `internal/generators/ci_workflow_version_pin_test.go`, `internal/generators/scaffold.go`, `internal/generators/scaffold_doctor.go`, `internal/generators/scaffold_test.go`, `scripts/check-ci-workflow-pin-parity.sh`, `scripts/check-unguarded-capture-rc.sh`, `scripts/check-roadmap-barrier-contract.sh`, `.github/workflows/quality.yml`, `docs/cli-parity.md`, `docs/adr/ADR-2026-09-29-o-produto-entrega-um-workflow-de-governanca-por-projeto-e-nunca-adiciona-um-segundo-ao-lado-do-existente.md` (parágrafo "Limite", escrito pelo arquiteto na auditoria)
 **Escopo:**
 - red team: B1, B2 e B3, mais N1 (reprovar composite local), N2 (AC9) e N4;
 - qualidade: R1 e R2 (AC10), R3, R4, O1 e O3.
