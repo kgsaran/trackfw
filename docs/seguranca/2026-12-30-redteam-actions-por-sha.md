@@ -1,0 +1,300 @@
+# Red team: actions fixadas por SHA (ML-2A, issue #720)
+
+Data: 2026-12-30. Revisor: Hades. Alvo: branch `fix/update-reverte-actions-fixadas-por-sha`, HEAD `550a53c6`.
+
+## Veredito
+
+**Reprova na forma atual.** O teste de acoplamento aceita `uses:` mutável escrito com alias YAML na chave. Há três achados
+bloqueantes pela regra do handoff (violam o AC4 ou deixam código mutável rodar com o teste verde). As três correções somam
+poucas linhas em `internal/generators/action_pins_test.go` (diff no anexo) e foram medidas num clone: os vetores ficam vermelhos e
+`-run TestActionPins_` segue sem falha.
+
+O que está em disco hoje está correto: meu verificador independente leu 86 `uses:` e não achou erro, e os 10 SHAs conferem
+com as tags.
+
+## Método
+
+Escrevi o verificador próprio (PyYAML sobre o grafo de nós, comentário lido da linha) a partir do AC3 e do AC4 antes de
+abrir `action_pins_test.go`. Depois rodei um corpus de entradas sintéticas pelos dois, mais `actionlint` 1.7.12. As mutações
+foram feitas em clone no scratchpad. A árvore real só recebeu este arquivo.
+
+"Válido no GitHub" não foi medido no GitHub. Onde o afirmo, a base é o `actionlint`, o código público de `actions/runner`
+(HEAD `55f52e57`) ou a documentação.
+
+## Achados
+
+| # | Severidade | Bloqueante | Achado |
+|---|---|---|---|
+| B1 | Alta | sim | Alias YAML como chave esconde `uses`, `steps` ou `jobs` do teste |
+| B2 | Média | sim | `docker://imagem:tag` é aceito |
+| B3 | Baixa | sim (AC4, 3º item) | U+2028 dessincroniza a linha lida e o comentário errado passa |
+| N1 | Média | não | Composite actions locais não são lidas |
+| N2 | Média | não | Consumidor com os dois workflows: o gate fica em `@v7` e o remédio do doctor não o corrige |
+| N3 | Baixa | não | `check_pinned_action` aceita várias grafias de volta para tag |
+| N4 | Baixa | não | `.github/workflows/*.YML` não é carregado |
+| N5 | Baixa | não | Rejeições sem risco real (falso positivo, todas barulhentas) |
+
+### B1. Alias como chave (bloqueante)
+
+`mappingValues` compara `n.Content[i].Value == key`. Num nó de alias, `Value` é o nome da âncora, e não o texto da chave. O
+alias só é resolvido nos valores.
+
+Entrada (substituindo um passo real de `deploy-docs.yml`):
+
+```yaml
+      - name: &k uses
+        run: "true"
+      - *k : actions/setup-node@main
+```
+
+Medido no clone:
+
+- `go test ./internal/generators/ -run TestActionPins_RepositoryWorkflowsAreCoupled` sai com rc=0.
+- `actionlint` sai com rc=0 sobre o mesmo arquivo. No controle `*k : noatsign` ele acusa `specifying action "noatsign" in
+  invalid format`, ou seja, ele lê a chave como `uses`.
+- O mesmo vale com a âncora em `env:` e o alias no lugar de `steps` ou de `jobs`.
+- Meu verificador reprova os três.
+
+Base para o GitHub executar: o changelog de 2025-09-18 anuncia âncoras e aliases, e o `YamlObjectReader` do runner resolve
+o alias antes de ler a chave (`MoveNext` faz o replay quando `AllowAnchors` está ligado). O valor dessa opção no serviço
+hospedado não é público.
+
+Adversário: quem abre um PR e conta com o gate para que o revisor não precise conferir os `uses:`. A grafia `*k :` chama
+atenção num diff, e a exploração exige intenção; a severidade é alta porque o controle existe para esse caso e responde
+verde.
+
+Correção medida:
+
+```go
+if resolveAlias(n.Content[i]).Value == key {
+```
+
+Acrescentar os casos alias em chave de `uses`, `steps` e `jobs` a `TestActionPins_CheckerRejects`.
+
+### B2. `docker://` por tag (bloqueante)
+
+`scanActionUses` pula todo valor que começa com `docker://`, e o caso `local and docker are not external` fixa isso com
+`docker://alpine:3`. `- uses: docker://alpine:latest` num workflow do repositório sai rc=0. É código de terceiro, por
+referência mutável. Nem a ADR nem a REQ declaram essa isenção. Hoje não há nenhuma ocorrência.
+
+Correção medida: isentar só `^docker://[^@]+@sha256:[0-9a-f]{64}$` e trocar o controle positivo para a forma com digest.
+Se o arquiteto preferir aceitar o `docker://` por tag, isso precisa entrar na ADR como resíduo declarado.
+
+### B3. U+2028 e comentário falso (bloqueante pela letra do AC4)
+
+O parser YAML conta U+2028, U+2029, U+0085 e CR isolado como quebra de linha. O teste divide o conteúdo só em `\n`. Com
+dois U+2028 num comentário no topo, `v.Line` aponta duas linhas abaixo do `uses:` real:
+
+```yaml
+# a<U+2028><U+2028>
+jobs:
+  j:
+    steps:
+      - uses: actions/checkout@3d3c…90b1 # v6.0.0
+        env:
+          uses: actions/checkout@3d3c…90b1 # v7.0.1
+```
+
+O teste fica verde com o comentário real divergindo da tabela. Sem os U+2028, o mesmo arquivo fica vermelho. O SHA
+executado continua o correto, por isso a severidade é baixa. A entrada exige intenção.
+
+Critério usado para bloquear B3 e não N3, que também é uma evasão construída de um AC: nenhum outro controle pega B3,
+enquanto o teste Go com parser YAML pega as grafias de N3.
+
+Correção medida: tornar violação qualquer conteúdo que, depois de normalizar CRLF, ainda contenha `\r`, U+0085, U+2028 ou
+U+2029.
+
+### N1. Composite actions locais
+
+`uses: ./.github/actions/x` é pulado, e `loadWorkflows` não lê `.github/actions/`. Um `action.yml` local com
+`uses: a/b@v1` sai rc=0. Não existe esse diretório hoje, e o AC3 fala só de workflows. O AC4 diz "um `uses:` externo deste
+repositório", o que o arquiteto pode ler como mais amplo. Correção: carregar também `.github/actions/**/action.y*ml` e
+varrer `runs.steps[*].uses`, ou reprovar `./` que não aponte para `./.github/workflows/`. O `dependabot.yml` com
+`directory: "/"` também precisaria ser revisto se composite actions surgirem (não medido).
+
+Variante fora do escopo: `actions/checkout` de outro repositório com `ref: main`, seguido de `uses: ./tp`, também passa. É
+da mesma classe de um `run:` que baixa código.
+
+### N2. Consumidor com `trackfw-gate.yml` e `trackfw-validate.yml`
+
+Medido com o binário da branch, partindo de `@v7` nos dois: o `update` regrava o `validate`, imprime
+`trackfw-gate.yml will not be written (ADR-2026-09-29 D2)` e, na linha seguinte, `✓ CI workflow updated`. O gate continua
+em `actions/checkout@v7`. O `doctor` acusa `scaffold-divergent` com `remedy: trackfw update`, que não altera o arquivo.
+
+O comportamento vem da ADR-2026-09-29 e não foi introduzido aqui. A consequência escrita no adendo de 2026-12-30 ("O
+`trackfw update` corrige isso") não vale nesse caso. Sugestão: dizer na nota de release que quem tem os dois arquivos deve
+remover um deles ou editar o gate à mão. Este repositório tem os dois; o teste `ManagedWorkflowsEqualProducerTemplate`
+cobre a igualdade aqui.
+
+### N3. Script de paridade
+
+Função extraída e executada em `/bin/bash` 3.2.57, sempre com uma ocorrência boa na primeira linha. Passam (deveriam
+reprovar): `uses: "actions/checkout@v7"`, com aspas simples, com dois espaços, `uses : …`, `Actions/Checkout@v7`,
+`uses: >-` em bloco, e as linhas `- {uses: actions/checkout@v7} # uses: actions/checkout@<sha> # v7.0.1` e
+`uses: actions/checkout@main # was uses: actions/checkout@<sha> # v7.0.1`. Esta última passa também sozinha, sem linha
+boa antes. Falso positivo:
+`run: echo uses: actions/checkout@x` reprova.
+
+A volta para tag simples e a major inferior reprovam, como o AC6 pede. O script só olha os templates gerados, onde o teste
+Go com parser YAML cobre as grafias acima. É uma segunda camada mais fraca, não um furo aberto. Se for endurecer, ancorar a
+expressão estrita no início da linha e contar toda linha com chave `uses`.
+
+### N4. Extensão em maiúsculas
+
+`.github/workflows/zz.YML` com tag sai rc=0; `zz.yaml` reprova. Não medi se o GitHub executa `.YML`. Correção barata:
+listar o diretório e comparar a extensão sem diferenciar maiúsculas. Subdiretório de `workflows/` também não é lido, mas o
+GitHub o ignora.
+
+### N5. Rejeições sem risco
+
+Todas com SHA correto e rc≠0: comentário `# v1.2` ou tag sem `v`; texto depois da versão (`# v1.0.0 (pinned)`);
+`- {uses: …} # v1.0.0`; `uses: >- # v1.0.0` em bloco; `uses: &a …` com âncora na mesma linha. Nenhuma ocorre hoje. A
+primeira é a que pode aparecer: uma action nova que só publique `v1` ou `v1.2` deixaria o PR vermelho. `#v1.0.0` sem espaço
+é aceito, o que é cosmético.
+
+## O que tentei e não furou
+
+Ficaram vermelhos: tag e branch em forma plana, entre aspas, em fluxo, em bloco, com `!!str`, com `? uses`, com
+`uses :`, com escape `\u0040`, vinda de alias de valor, passo inteiro por alias, chave `uses` duplicada nas duas ordens,
+`steps` duplicado, reusable workflow por job, subpath, `Actions/Checkout` com outro SHA, hex maiúsculo, SHA curto,
+expressão `${{ }}`, CRLF, CR isolado com tag, merge key em job e em step.
+
+Ficaram verdes e não são furo:
+
+- Merge key na raiz ou em `jobs:`. O GitHub não suporta merge keys (fontes de terceiros e o código do runner, que trata
+  `<<` como chave literal: desconhecida na raiz e id de job inválido sob `jobs:`). O `actionlint` também rejeitou os dois
+  vetores, mas pelas mensagens de chave `x` inesperada e de `jobs` ausente, não por causa do `<<`.
+- Multi-documento. O runner exige `DocumentEnd` seguido de `StreamEnd`, o que rejeita o segundo documento. O `actionlint`
+  o aceita, então a base é só o código do runner.
+- `container:`, `services:` e `image:` não aparecem em nenhum workflow. Também executam imagem de terceiro por tag, mas
+  não são `uses:` e ficam fora da superfície da REQ; é isso que separa o caso de B2.
+- `Jobs:`/`Steps:`/`Uses:` em maiúsculas. O `actionlint` rejeita, e o schema do runner usa comparação ordinal.
+- `uses` dentro de `run:`, de `env:`, de `with:` e de comentário.
+
+Ficaram verdes e são limite do desenho (ver resíduo): SHA arbitrário de 40 hex numa action fora da tabela, inclusive com o
+mesmo comentário do pypa.
+
+## Autenticidade dos 10 SHAs
+
+Medido por `gh api`: a tag do comentário resolve para o SHA, e `compare/<sha>...<branch>` devolve `ahead` ou `identical`.
+
+| Action | Tag | Alcançável de | Assinatura verificada |
+|---|---|---|---|
+| actions/checkout | v7.0.1 | main | sim |
+| actions/setup-go | v7.1.0 | main | sim |
+| actions/setup-node | v7.2.0 | main | sim |
+| actions/setup-python | v7.1.0 | main | sim |
+| actions/upload-artifact | v4.6.2 | main | sim |
+| actions/download-artifact | v4.3.0 | main | sim |
+| actions/upload-pages-artifact | v5.0.1 | main | sim |
+| actions/deploy-pages | v5.0.1 | main | sim |
+| goreleaser/goreleaser-action | v7.3.0 | master | sim |
+| pypa/gh-action-pypi-publish | v1.14.3 (tag anotada) | release/v1 (ponta), release/v1.14, unstable/v1 | sim |
+
+Nenhum imposter commit. O pypa monta a imagem `ghcr.io/pypa/gh-action-pypi-publish:<sha>`; ela existe (HTTP 200, mesmo
+digest de `release-v1`), então a publicação não quebra por causa do pin por SHA. O job em si não foi executado.
+
+## Dependabot
+
+- `package-ecosystem: github-actions` com `directory: "/"` cobre `.github/workflows/`. Não há composite actions locais.
+- PR que mexe em checkout ou setup-go (simulado no clone): vermelho, em `RepositoryWorkflowsAreCoupled` e
+  `ManagedWorkflowsEqualProducerTemplate`.
+- PR que mexe em outra action (setup-node simulado): **verde** no teste. Nada confere o SHA contra o comentário.
+- `release.yml`, `deploy-docs.yml` e os `windows-*` não rodam em PR. Um bump neles entra sem execução e roda primeiro com
+  os tokens de escrita. O revisor humano é o único controle.
+- Permissões: nenhum workflow usa `pull_request_target`. `quality.yml` declara `contents: read`; o padrão do repositório é
+  `read` (medido), então `trackfw-gate.yml` e `trackfw-validate.yml`, sem bloco `permissions`, também leem.
+  `check-annotations.yml` roda por `workflow_run` com permissões só de leitura e checkout sem `ref`. A restrição de
+  secrets em PR do Dependabot vem da documentação, não de medição.
+- Comentário `# vX.Y.Z`: o `dependabot-core` tem um `VersionCommenter` no atualizador de GitHub Actions, o que indica que
+  ele reescreve o comentário. Não medi o comportamento. Se não reescrevesse, o comentário ficaria velho nas 8 actions fora
+  da tabela sem nada acusar.
+- `pr-closing-keyword`: pelo cabeçalho do script, ele só reprova afirmação de fechamento em português ou corpo vazio,
+  então um corpo em inglês do Dependabot deve passar. Não executei o caso.
+- Sugestão: `cooldown` no `dependabot.yml`, para não propor uma release recém-publicada.
+
+## Consumidor (binário da branch, HOME isolado)
+
+| Partida | Só `gate` | Só `validate` | Os dois |
+|---|---|---|---|
+| `@v7` | SHA da tabela | SHA da tabela | `validate` atualizado, `gate` fica em `@v7` (N2) |
+| SHA mais novo (`# v7.9.0`) | rebaixado para v7.0.1 | rebaixado para v7.0.1 | `gate` preservado, `validate` em v7.0.1 |
+| CRLF com `@v7` | SHA da tabela, LF | SHA da tabela, LF | `gate` intocado |
+| CRLF já atual | regravado em LF | regravado em LF | `gate` intocado |
+
+O rebaixamento é o D4 da ADR. Vale avisar na nota de release: um Dependabot do consumidor que suba o pin num arquivo
+gerenciado será desfeito pelo `update` seguinte.
+
+## Resíduo que convém declarar na REQ ou na ADR
+
+- O teste confere forma e coerência, não autenticidade. SHA de fork, SHA que não corresponde ao comentário, ou uma branch
+  com nome de 40 hex passam em action fora da tabela.
+- `release.yml:93`: o goreleaser-action está fixado, mas baixa `version: latest` num job com `GITHUB_TOKEN` e
+  `HOMEBREW_TAP_GITHUB_TOKEN`. Mover a release do GoReleaser a montante muda o que roda no release. É o maior resíduo
+  frente ao objetivo declarado.
+- O pypa executa uma imagem por tag de registry (nomeada pelo SHA). Tag de container é mutável. Esse job publica no PyPI.
+- `pip install` sem versão fixa em vários passos, inclusive no release.
+- O template de consumidor baixa `releases/download/v${TRACKFW_VERSION}/install.sh` e o passa ao `sh`. A release mais
+  recente (v11.9.3) tem `immutable: false` (medido), então o asset pode ser substituído.
+- `actions/upload-pages-artifact` é composite, e a action interna dele está fixada por SHA. As demais, exceto o pypa, são
+  `node20`/`node24`.
+- `sha_pinning_required` está `false` no repositório (medido). Ligá-lo faria o próprio GitHub recusar referência mutável em
+  execução e cobriria B1 e N1 por fora do teste. O efeito sobre o trampolim `./` do pypa não foi medido; testar antes.
+
+## Não medido
+
+- Nada foi executado no GitHub.
+- Não rodei `scripts/check-ci-workflow-pin-parity.sh` inteiro (ele grava um arquivo na árvore); só a função
+  `check_pinned_action`. Não rodei `make quality`, `make parity*`, `go test ./...` nem o `doctor` deste repositório
+  (AC7).
+- GitLab, AC2 e AC5 além do descrito ficaram fora.
+
+## Registro
+
+Um `rm -r` sobre o meu clone no scratchpad foi negado pelo guard `GUARDRAIL[fs]`. O comando inteiro não rodou. Refiz sem
+remoção recursiva (`rm` de arquivo e `rmdir`).
+
+## Anexo: diff medido das três correções
+
+Aplicado só no clone. `go test ./internal/generators/ -run TestActionPins_` rc=0, sem `--- FAIL`; os vetores de B1, B2 e
+B3 passaram a gerar violação. Os casos novos de `TestActionPins_CheckerRejects` para B1 e B3 não estão no diff.
+
+```diff
+@@ -39,7 +39,7 @@
+ 	}
+ 	var out []*yaml.Node
+ 	for i := 0; i+1 < len(n.Content); i += 2 {
+-		if n.Content[i].Value == key {
++		if resolveAlias(n.Content[i]).Value == key {
+ 			out = append(out, resolveAlias(n.Content[i+1]))
+ 		}
+ 	}
+@@ -55,6 +55,9 @@
+ func scanActionUses(name, content string) (uses []actionUse, violations []string) {
+ 	content = strings.ReplaceAll(content, "\r\n", "\n")
+ 	lines := strings.Split(content, "\n")
++	if strings.ContainsAny(content, "\r\u0085\u2028\u2029") {
++		return nil, []string{name + ": unsupported line break character"}
++	}
+ 
+ 	var doc yaml.Node
+ 	if err := yaml.Unmarshal([]byte(content), &doc); err != nil {
+@@ -92,7 +95,7 @@
+ 
+ 	for _, v := range values {
+ 		value := v.Value
+-		if strings.HasPrefix(value, "./") || strings.HasPrefix(value, "docker://") {
++		if strings.HasPrefix(value, "./") || regexp.MustCompile(`^docker://[^@]+@sha256:[0-9a-f]{64}$`).MatchString(value) {
+ 			continue
+ 		}
+ 		where := fmt.Sprintf("%s:%d", name, v.Line)
+@@ -225,7 +228,7 @@
+ 		{"clean CRLF", strings.ReplaceAll(steps(base), "\n", "\r\n"), ""},
+ 		{"clean quoted", steps(`- uses: "actions/checkout@` + strings.Repeat("a", 40) + `" # v7.0.1`), ""},
+ 		{"clean key without hyphen", steps("- name: x", "  uses: "+good), ""},
+-		{"local and docker are not external", steps(base, "- uses: ./.github/actions/x", "- uses: docker://alpine:3"), ""},
++		{"local and docker are not external", steps(base, "- uses: ./.github/actions/x", "- uses: docker://alpine@sha256:"+strings.Repeat("d", 64)), ""},
+ 		{"run block and comments are not uses", steps(base, "# uses: a/b@v1", "- run: |", "    uses: a/b@v1"), ""},
+ 		{"alias of a pinned step", steps("- &s", "  uses: "+good, "- *s"), ""},
+ 
+```

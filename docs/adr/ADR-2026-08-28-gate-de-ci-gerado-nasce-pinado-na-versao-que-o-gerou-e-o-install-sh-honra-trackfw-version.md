@@ -177,3 +177,13 @@ O `trackfw update` corrige isso, e a nota de release precisa avisar.
 - Um passo manual no protocolo de release para conferir os SHAs: depende de memória, e é a classe de controle que este
   projeto já pagou para abandonar.
 - Pin por major (`@v7`) com allowlist no gate do consumidor: transfere o risco para o consumidor.
+
+**Complemento após o red team (2026-12-30, `docs/seguranca/2026-12-30-redteam-actions-por-sha.md`).**
+- **`docker://`** só fica isento com digest (`@sha256:<64 hex>`). Por tag é referência mutável, e o teste reprova.
+- **Action local (`./`)** só é aceita quando aponta para `./.github/workflows/`, que o teste lê. Uma composite action local
+  reprova até o teste passar a ler o `action.yml` dela. Hoje não existe nenhuma.
+- **Resíduo aceito:**
+  - o teste confere forma e coerência, não a autenticidade do SHA; num PR do Dependabot, isso é da revisão humana;
+  - o `goreleaser-action` está fixado, mas baixa o GoReleaser `version: latest`;
+  - o `pypa/gh-action-pypi-publish` executa uma imagem por tag de registry;
+  - os passos `run:` que instalam ferramentas sem versão fixa.

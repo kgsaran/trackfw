@@ -123,6 +123,17 @@ contagem de arquivos, que não é o problema.
 houvesse razão de produto. **Rejeitada pela medição:** a janela exclusiva é transiente e o argumento
 do instalador não se sustenta.
 
+## Adendo — 2026-12-30 (issue #720): o D2 impede criar o segundo workflow, não atualizar o que já existe
+
+**Contexto.** O red team do #720 mediu um projeto com os dois workflows. O `update` atualiza o `trackfw-validate.yml` e pula o
+`trackfw-gate.yml`, que fica parado no template antigo. O `doctor` acusa `scaffold-divergent` e manda rodar `trackfw update`,
+que não altera o arquivo. O remédio impresso não funciona, e a action continua por tag mutável.
+
+**Decisão.** O D2 vale para a **criação**: com o `trackfw-validate.yml` presente e o `trackfw-gate.yml` ausente, nada é
+escrito. Se o `trackfw-gate.yml` já existe como arquivo regular, o `update` o atualiza. Isso segue o título desta ADR ("nunca
+**adiciona** um segundo"), o D3 (quem tem os dois mantém os dois) e o ADR-2026-08-27 (propriedade pelo caminho). O aviso de
+duplicação do `doctor` continua.
+
 ## Linked REQ
 
 REQ: `docs/req/REQ-2026-09-02-init-e-discover-geram-dois-workflows-que-rodam-a-mesma-validacao-com-instaladores-diferentes.md`

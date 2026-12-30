@@ -16,7 +16,7 @@ Issue #720. Decisão: adendo de 2026-12-30 da ADR-2026-08-28 (D1–D4).
 REQ: docs/req/REQ-2026-12-30-o-update-reverte-actions-fixadas-por-sha-nos-workflows-gerados-e-os-templates-emitem-tag-mutavel.md
 
 ## Acceptance Criteria
-- [ ] AC1–AC8 da REQ atendidos, cada um com evidência medida
+- [ ] AC1–AC10 da REQ atendidos, cada um com evidência medida
 - [ ] Wave 0 auditada antes da Wave 1
 - [ ] `make quality` rc=0 com a máquina ociosa e CI verde
 
@@ -103,18 +103,51 @@ que não existem mais.
 > Dependencies: Wave 1.
 
 ### ML-2A — Red team
-**Status:** ⬜ Pending
+**Status:** ✅ Done
 **Agente:** hades-tf
 **Files affected:** `docs/seguranca/2026-12-30-redteam-actions-por-sha.md`
 **Acceptance criteria:**
-- [ ] O teste de acoplamento foi reimplementado a partir da leitura e falsificado nos dois sentidos
+- [x] O teste de acoplamento foi reimplementado a partir da leitura e falsificado nos dois sentidos
 
 ### ML-2B — Revisão de qualidade
-**Status:** ⬜ Pending
+**Status:** ✅ Done
 **Agente:** hefesto-tf
 **Files affected:** `docs/qualidade/2026-12-30-revisao-actions-por-sha.md`
 **Acceptance criteria:**
-- [ ] Achados classificados; os bloqueantes viram ML corretivo
+- [x] Achados classificados; os bloqueantes viram ML corretivo
+
+**Auditoria do arquiteto (2026-12-30), ML-2A e ML-2B:** aceitos. O red team achou três bloqueantes (B1–B3), e a revisão de
+qualidade nenhum. O N2 foi reproduzido pelo arquiteto e entra no corretivo, porque a #720 cita os dois workflows.
+
+### ML-2C — Corretivo do red team e da revisão
+**Status:** 🔄 In progress
+**Agente:** apolo-tf
+**Dependencies:** ML-2A, ML-2B.
+**Files affected:** `internal/generators/action_pins_test.go`, `internal/generators/ci_trigger_test.go`, `internal/generators/testdata/ci-trigger/`, `internal/generators/consumer_install_test.go`, `internal/generators/scaffold_doctor_test.go`, `internal/generators/ci_workflow_version_pin_test.go`, `internal/generators/scaffold.go`, `internal/generators/scaffold_doctor.go`, `internal/generators/scaffold_test.go`, `scripts/check-ci-workflow-pin-parity.sh`, `scripts/check-unguarded-capture-rc.sh`, `scripts/check-roadmap-barrier-contract.sh`, `.github/workflows/quality.yml`, `docs/cli-parity.md`
+**Escopo:**
+- red team: B1, B2 e B3, mais N1 (reprovar composite local), N2 (AC9) e N4;
+- qualidade: R1 e R2 (AC10), R3, R4, O1 e O3.
+
+**Fora, com motivo:** N3, porque o script só lê os templates gerados e o teste Go já pega essas grafias; N5 e O6, porque são
+barulhentos ou cosméticos; O4, porque o R1 elimina o conflito.
+**Acceptance criteria:**
+- [ ] AC9 e AC10 da REQ
+- [ ] Cada vetor de B1, B2, B3, N1 e N4 vira caso de teste que reprova
+
+### ML-2D — Revalidação do red team
+**Status:** ⬜ Pending
+**Agente:** hades-tf
+**Dependencies:** ML-2C.
+**Files affected:** `docs/seguranca/2026-12-30-redteam-actions-por-sha.md`
+**Acceptance criteria:**
+- [ ] B1–B3, N1, N2 e N4 reexecutados sobre o código corrigido, com veredito
+**Wave gates:**
+```bash
+go build ./...
+go test ./internal/generators/ ./internal/discover/ ./internal/validator/ ./internal/commands/ ./internal/pathguard/ -count=1
+bash scripts/check-ci-workflow-pin-parity.sh
+bash scripts/check-unguarded-capture-rc.sh
+```
 
 ## Wave 3 — Fechamento
 > Dependencies: Wave 2.

@@ -50,6 +50,11 @@ Decisão: o adendo de 2026-12-30 da ADR-2026-08-28 (D1–D4).
   `scaffold-divergent` neles.
 - [ ] **AC8:** o `docs/cli-parity.md` documenta a forma do pin e como ele se atualiza. O `make quality` e o CI ficam
   verdes, e o PR leva `Closes #720`.
+- [ ] **AC9:** num projeto com `trackfw-gate.yml` e `trackfw-validate.yml`, o `trackfw update` leva os **dois** para a forma
+  por SHA, e depois dele o `doctor` não acusa `scaffold-divergent`. Com só o `trackfw-validate.yml`, o `trackfw-gate.yml`
+  continua não sendo criado (adendo de 2026-12-30 da ADR-2026-09-29).
+- [ ] **AC10:** atualizar o pin de uma action dos templates exige mudar só os workflows e a tabela. Nenhum golden, hash ou
+  teste repete o SHA, e a falha do teste diz qual arquivo editar.
 
 ## Negative scope
 
