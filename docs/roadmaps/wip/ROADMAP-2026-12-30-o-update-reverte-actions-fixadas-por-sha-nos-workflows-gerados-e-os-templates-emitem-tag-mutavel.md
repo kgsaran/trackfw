@@ -49,7 +49,7 @@ pin do pypa é a tag `v1.14.3`, e não um HEAD sem tag. A enumeração achou um 
 > acoplamento do ML-1B lê os workflows que o ML-1A entrega.
 
 ### ML-1A — Workflows deste repositório por SHA e Dependabot
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** ares-tf
 **Files affected:** `.github/workflows/check-annotations.yml`, `.github/workflows/deploy-docs.yml`, `.github/workflows/pr-closing-keyword.yml`, `.github/workflows/quality.yml`, `.github/workflows/release.yml`, `.github/workflows/trackfw-gate.yml`, `.github/workflows/trackfw-validate.yml`, `.github/workflows/windows-census.yml`, `.github/workflows/windows-probe.yml`, `.github/dependabot.yml`
 **Contrato (SHAs medidos por dois caminhos em 2026-12-30; o executor mede de novo):**
@@ -69,11 +69,14 @@ pin do pypa é a tag `v1.14.3`, e não um HEAD sem tag. A enumeração achou um 
 
 Só a referência do `uses:` muda. Nenhuma major sobe.
 **Acceptance criteria:**
-- [ ] AC3 e AC5 da REQ
-- [ ] O diff dos workflows só tem linhas `uses:`
+- [x] AC3 e AC5 da REQ
+- [x] O diff dos workflows só tem linhas `uses:`
+
+**Auditoria do arquiteto (2026-12-30):** aprovado. Checagem independente por parser YAML: 86 `uses:` externos, 10 pins
+distintos, todos iguais ao commit da tag do comentário (`gh api`), e nenhuma mudança fora de linhas `uses:`.
 
 ### ML-1B — Tabela única de pins, templates, teste de acoplamento e contratos
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Agente:** apolo-tf
 **Dependencies:** ML-1A.
 **Files affected:** `internal/generators/action_pins.go`, `internal/generators/action_pins_test.go`, `internal/generators/scaffold.go`, `internal/generators/scaffold_doctor.go`, `internal/generators/ci_workflow_version_pin_test.go`, `internal/generators/scaffold_doctor_test.go`, `internal/generators/consumer_install_test.go`, `internal/generators/testdata/ci-trigger/`, `scripts/check-ci-workflow-pin-parity.sh`, `.github/workflows/trackfw-gate.yml`, `.github/workflows/trackfw-validate.yml`, `docs/cli-parity.md`
