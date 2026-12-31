@@ -17,7 +17,7 @@ REQ: docs/req/REQ-2026-12-30-o-update-reverte-actions-fixadas-por-sha-nos-workfl
 
 ## Acceptance Criteria
 - [ ] AC1–AC11 da REQ atendidos, cada um com evidência medida
-- [ ] Wave 0 auditada antes da Wave 1
+- [x] Wave 0 auditada antes da Wave 1
 - [ ] `make quality` rc=0 com a máquina ociosa e CI verde
 
 ## Status Legend
@@ -235,7 +235,7 @@ proibido, porque o `release.yml` já o usa; o teste lê a receita dele no Makefi
 > Dependencies: Wave 3.
 
 ### ML-4A — `make quality`, CI e nota de release
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Agente:** zeus-tf
 **Files affected:** `docs/roadmaps/`, `docs/req/`
 **Acceptance criteria:**
