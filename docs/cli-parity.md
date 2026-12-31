@@ -8630,7 +8630,7 @@ idempotência (segundo dump; byte-idêntico ao primeiro como verificação de es
 
 #### Actions fixadas por SHA (#720, adendo de 2026-12-30 da ADR-2026-08-28)
 
-<!-- trackfw-contract: gate=scripts/check-ci-workflow-pin-parity.sh,internal/generators/action_pins_test.go,internal/generators/scaffold_test.go -->
+<!-- trackfw-contract: gate=scripts/check-ci-workflow-pin-parity.sh,internal/generators/action_pins_test.go,internal/generators/scaffold_test.go,internal/generators/release_python_deps_test.go -->
 
 Todo `uses:` externo dos templates `trackfw-gate.yml` e `trackfw-validate.yml` sai na forma
 `owner/repo@<sha40> # vX.Y.Z`: o SHA é o commit executado, e o comentário diz a release
@@ -8671,6 +8671,14 @@ com o pin da tabela. Um consumidor com SHA mais novo que o da tabela volta para 
 apenas a **criação** do segundo (adendo de 2026-12-30): com `trackfw-validate.yml` presente e
 `trackfw-gate.yml` ausente, o `gate.yml` não é criado. Symlink no lugar do `gate.yml` não conta como
 arquivo existente, e nada é escrito através dele.
+
+**Dependências Python do release (deste repositório, não dos templates):** o `release.yml` e o job
+`package-smoke` do `quality.yml` instalam por `.github/requirements/release.txt`, com
+`--require-hashes --only-binary :all:`. Cada linha tem `nome==versão` e um ou mais `--hash=sha256:<hex>`.
+O Dependabot (`pip`) propõe versão e hash juntos, e o `package-smoke` exercita o arquivo no próprio
+PR. `internal/generators/release_python_deps_test.go` reprova no `release.yml` qualquer comando que
+mencione `pip` fora dessa forma (o mesmo vale para o job `package-smoke`), e no arquivo qualquer linha sem `==` ou sem hash. Para acrescentar
+uma ferramenta, acrescente a linha dela (e as das dependências dela) no arquivo.
 
 #### Assimetria residual — `init` do Python sem `--ci`/`--hooks` (fora de escopo)
 

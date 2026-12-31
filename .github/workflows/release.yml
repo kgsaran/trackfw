@@ -301,9 +301,9 @@ jobs:
 
       - name: Install build tools
         # packaging is required by build_wheel.py for PEP 440 normalization (D6-write).
-        # build depends on packaging transitively, but we declare it explicitly so that
-        # a future refactor that changes the build tool does not silently lose the dependency.
-        run: pip install --quiet build packaging
+        # This job publishes to PyPI, so it installs only what the file pins, by hash.
+        run: |
+          python -m pip install --quiet --require-hashes --only-binary :all: -r .github/requirements/release.txt
 
       - name: Copia README para o pacote PyPI
         run: cp README.md pypi/README.md
@@ -408,7 +408,8 @@ jobs:
           python-version: '3.12'
 
       - name: Install packaging (for PEP 440 normalization)
-        run: pip install --quiet packaging
+        run: |
+          python -m pip install --quiet --require-hashes --only-binary :all: -r .github/requirements/release.txt
 
       - name: Extract version from tag
         id: version

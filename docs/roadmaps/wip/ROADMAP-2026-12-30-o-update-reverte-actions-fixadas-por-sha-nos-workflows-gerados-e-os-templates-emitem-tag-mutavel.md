@@ -182,14 +182,14 @@ dia. Uma versão comprometida rodaria nesse job, antes da publicação. O `verif
 `verify-pypi-channel.py` só usam `packaging`, que não tem dependências.
 
 ### ML-3A — `release.yml` instala por versão e hash
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** ares-tf
 **Files affected:** `.github/requirements/release.txt`, `.github/workflows/release.yml`, `.github/workflows/quality.yml`, `.github/dependabot.yml`, `internal/generators/release_python_deps_test.go`, `docs/cli-parity.md`
 **Contrato:** `packaging==26.4`, wheel com sha256 `81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2` (lido na API
 do PyPI; o executor mede de novo).
 **Acceptance criteria:**
-- [ ] AC11 da REQ, com a frase de reconciliação por teste novo
-- [ ] Instalação real em venv Python 3.12 com o arquivo entregue, e reprovação com o hash alterado
+- [x] AC11 da REQ, com a frase de reconciliação por teste novo
+- [x] Instalação real em venv Python 3.12 com o arquivo entregue, e reprovação com o hash alterado
 **Wave gates:**
 ```bash
 test -s .github/requirements/release.txt
@@ -199,8 +199,12 @@ python3 scripts/check-workflow-yaml.py
 bash scripts/check-ci-workflow-pin-parity.sh
 ```
 
+**Auditoria do arquiteto (2026-12-31):** aprovado. Instalação refeita em venv próprio, rc=0. Mutações por overlay, com o controle
+verde: `release.yml` antigo, sem exigir `--require-hashes`, sem exigir `--only-binary`, sem a guarda de "nada medido" e hash
+opcional. Todas reprovam no teste esperado.
+
 ### ML-3B — Red team das dependências do release
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Agente:** hades-tf
 **Dependencies:** ML-3A.
 **Files affected:** `docs/seguranca/2026-12-30-redteam-actions-por-sha.md`
