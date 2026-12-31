@@ -1,0 +1,13 @@
+version: 2
+updates:
+  # A Dependabot PR stays red until the pin table in internal/generators/action_pins.go is
+  # updated too, for actions the templates also use (today: checkout and setup-go).
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+  # Versions and wheel hashes installed by release.yml and the package-smoke job.
+  - package-ecosystem: "pip"
+    directory: "/.github/requirements"
+    schedule:
+      interval: "weekly"

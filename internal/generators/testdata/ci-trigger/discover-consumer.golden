@@ -15,7 +15,7 @@ jobs:
     env:
       TRACKFW_VERSION: "TRACKFW_VERSION_PLACEHOLDER"
     steps:
-      - uses: actions/checkout@v7
+      - uses: PIN(actions/checkout)
 
       - name: Install trackfw
         run: curl -sSfL "https://github.com/kgsaran/trackfw/releases/download/v${TRACKFW_VERSION}/install.sh" | sh

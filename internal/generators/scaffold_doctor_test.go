@@ -352,7 +352,7 @@ func TestIsProducerGoMod(t *testing.T) {
 // Counter-arm: the two templates must differ — the go.mod discriminant must have effect.
 //
 // Affirms ML-1A AC1 (producer compiles from source, consumer uses install.sh),
-// AC4 (consumer has checkout@v7), and AC6 counter-arm (templates differ).
+// AC4 (consumer has checkout pinned by SHA), and AC6 counter-arm (templates differ).
 func TestBuildDiscoverGitHubActionsWorkflowContent_Templates(t *testing.T) {
 	producer := BuildDiscoverGitHubActionsWorkflowContent(true)
 	consumer := BuildDiscoverGitHubActionsWorkflowContent(false)
@@ -387,15 +387,22 @@ func TestBuildDiscoverGitHubActionsWorkflowContent_Templates(t *testing.T) {
 		t.Error("consumer template must set TRACKFW_VERSION env pin (P2 of Wave 0)")
 	}
 
-	// AC4: producer must use @v7 for actions; consumer must use checkout@v7.
-	if !strings.Contains(producer, "actions/checkout@v7") {
-		t.Error("producer template: expected actions/checkout@v7 (AC4 regression guard)")
+	// Actions are pinned by commit SHA with the release in a comment (#720).
+	checkout := "uses: " + actionRef("actions/checkout") + "\n"
+	setupGo := "uses: " + actionRef("actions/setup-go") + "\n"
+	if !strings.Contains(producer, checkout) {
+		t.Errorf("producer template: expected %q", checkout)
 	}
-	if !strings.Contains(producer, "actions/setup-go@v7") {
-		t.Error("producer template: expected actions/setup-go@v7 (AC4 regression guard)")
+	if !strings.Contains(producer, setupGo) {
+		t.Errorf("producer template: expected %q", setupGo)
 	}
-	if !strings.Contains(consumer, "actions/checkout@v7") {
-		t.Error("consumer template: expected actions/checkout@v7 (AC4 regression guard)")
+	if !strings.Contains(consumer, checkout) {
+		t.Errorf("consumer template: expected %q", checkout)
+	}
+	for _, content := range []string{producer, consumer} {
+		if mutableTagRef.MatchString(content) {
+			t.Errorf("template must not reference an action by mutable tag:\n%s", content)
+		}
 	}
 
 	// AC6 counter-arm: the two templates must differ — if they were the same, the go.mod

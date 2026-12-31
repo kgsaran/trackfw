@@ -32,8 +32,8 @@ jobs:
   quality:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-go@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -61,11 +61,11 @@ jobs:
       version: ${{ steps.version.outputs.version }}
       dist_tag: ${{ steps.version.outputs.dist_tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
           cache: true
@@ -88,7 +88,7 @@ jobs:
           echo "dist_tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "version=$RAW  dist_tag=$TAG"
 
-      - uses: goreleaser/goreleaser-action@v7
+      - uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: latest
           args: release --clean
@@ -100,7 +100,7 @@ jobs:
       # goreleaser produces dist/<name>_<version>_<os>_<arch>.tar.gz for each platform.
       # These artifacts are the authoritative binaries; downstream jobs do not rebuild.
       - name: Upload goreleaser artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: goreleaser-dist
           path: dist/*.tar.gz
@@ -146,15 +146,15 @@ jobs:
             goreleaser_arch: arm64
             binary: trackfw.exe
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Download goreleaser artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: goreleaser-dist
           path: dist/
@@ -226,9 +226,9 @@ jobs:
       run:
         working-directory: npm
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
           registry-url: 'https://registry.npmjs.org'
@@ -287,23 +287,23 @@ jobs:
       name: pypi
       url: https://pypi.org/project/trackfw/
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
       - name: Download goreleaser artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: goreleaser-dist
           path: dist/
 
       - name: Install build tools
         # packaging is required by build_wheel.py for PEP 440 normalization (D6-write).
-        # build depends on packaging transitively, but we declare it explicitly so that
-        # a future refactor that changes the build tool does not silently lose the dependency.
-        run: pip install --quiet build packaging
+        # This job publishes to PyPI, so it installs only what the file pins, by hash.
+        run: |
+          python -m pip install --quiet --force-reinstall --require-hashes --only-binary :all: -r .github/requirements/release.txt
 
       - name: Copia README para o pacote PyPI
         run: cp README.md pypi/README.md
@@ -366,7 +366,7 @@ jobs:
           echo "ok: dist/wheels contains $WHL_COUNT wheel(s) and no sdist"
 
       - name: Publica no PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/wheels/
 
@@ -401,14 +401,15 @@ jobs:
     # timeout-minutes: default (6h) — script-level deadline (900s) fires first and produces
     # a clear diagnostic message. Job timeout is the backstop for unexpected hangs only.
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
       - name: Install packaging (for PEP 440 normalization)
-        run: pip install --quiet packaging
+        run: |
+          python -m pip install --quiet --force-reinstall --require-hashes --only-binary :all: -r .github/requirements/release.txt
 
       - name: Extract version from tag
         id: version

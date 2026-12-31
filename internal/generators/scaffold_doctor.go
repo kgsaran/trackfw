@@ -28,8 +28,9 @@ var CurrentGOOS = runtime.GOOS
 // GitHubActionsWorkflowPath (trackfw-gate.yml, written by init/update).
 // ADR-2026-09-29 decides that the product delivers ONE governance workflow per project:
 // when this file already exists, generateGitHubActionsWorkflow (scaffold.go) does NOT
-// write trackfw-gate.yml (D2). A project that already has both keeps both until the
-// consumer acts (D3) — the doctor names that case via ML-1B.
+// create trackfw-gate.yml (D2). A project that already has both keeps both until the
+// consumer acts (D3), and both are kept up to date (addendum of 2026-12-30) — the
+// doctor names that case via ML-1B.
 const DiscoverGitHubActionsWorkflowPath = ".github/workflows/trackfw-validate.yml"
 
 // BuildDiscoverGitHubActionsWorkflowContent returns the template content trackfw writes
@@ -110,7 +111,7 @@ jobs:
       # published release would validate the already-published binary, so a PR that
       # broke trackfw validate would pass. Job-id governance-go-install is a
       # required_status_checks contract — do not rename.
-      - uses: actions/checkout@v7
+      - uses: ` + actionRef("actions/checkout") + `
 
       - name: ML-1A (severity anchor) — fetch origin/main for trackfw validate
         # ROADMAP-2026-09-17-leniencia-sem-prazo, ML-1A.
@@ -128,7 +129,7 @@ jobs:
             echo "ML-1A (anchor): origin/main:./trackfw.yaml present — severity anchor active"
           fi
 
-      - uses: actions/setup-go@v7
+      - uses: ` + actionRef("actions/setup-go") + `
         with:
           go-version-file: go.mod
       - run: go build -o /usr/local/bin/trackfw ./cmd/trackfw
@@ -152,7 +153,7 @@ jobs:
     env:
       TRACKFW_VERSION: "` + version.Version + `"
     steps:
-      - uses: actions/checkout@v7
+      - uses: ` + actionRef("actions/checkout") + `
 
       - name: Install trackfw
         run: curl -sSfL "https://github.com/kgsaran/trackfw/releases/download/v${TRACKFW_VERSION}/install.sh" | sh
@@ -365,7 +366,7 @@ func RunScaffoldDoctor(projectRoot string) ([]integrations.DoctorFinding, error)
 			if f != nil {
 				// D4 (ADR-2026-09-29): suppress scaffold-missing for trackfw-gate.yml when
 				// trackfw-validate.yml is already present as a regular file. The generator
-				// (generateGitHubActionsWorkflow, scaffold.go) no longer writes gate.yml in
+				// (generateGitHubActionsWorkflow, scaffold.go) does not create gate.yml in
 				// that case (D2), so absence of gate.yml is expected — not a finding.
 				// A stale gate.yml (scaffold-divergent) is never suppressed: the file exists
 				// and must be kept current for the project's branch-protection contract.
@@ -424,6 +425,21 @@ func RunScaffoldDoctor(projectRoot string) ([]integrations.DoctorFinding, error)
 			validateRelPath,
 			validateRelPath,
 		)
+		// Without `ci: github-actions`, update refreshes only validate.yml, so the
+		// advice above would remove the one workflow that is still maintained
+		// (ADR-2026-09-29, addendum of 2026-12-30).
+		if cfg.CI != "github-actions" {
+			remedy = fmt.Sprintf(
+				"%s (job: governance-install-script) and %s (job: governance-go-install) both run `trackfw validate`. "+
+					"Without `ci: github-actions` in trackfw.yaml, `trackfw update` updates only %s. "+
+					"Either declare `ci: github-actions` so that %s is managed too, or remove %s. "+
+					"Before removing any of them, verify that its job is NOT in your repository's required_status_checks: "+
+					"the product cannot check this for you.",
+				GitHubActionsWorkflowPath, validateRelPath,
+				validateRelPath,
+				GitHubActionsWorkflowPath, GitHubActionsWorkflowPath,
+			)
+		}
 		findings = append(findings, integrations.DoctorFinding{
 			FindingKind: integrations.DoctorScaffoldWorkflowDuplicated,
 			Destination: validateRelPath,

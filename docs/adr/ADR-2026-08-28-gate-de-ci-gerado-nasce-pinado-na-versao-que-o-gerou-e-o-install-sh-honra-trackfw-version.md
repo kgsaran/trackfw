@@ -145,3 +145,50 @@ pior (sem gatilho nenhum, por exemplo) passaria sem aviso.
   dois templates pré-escritos por `switch`, para fechar a injeção de YAML. No GitLab, `manual` é
   `rules: - if: '$CI_PIPELINE_SOURCE == "web"'`. Com `manual`, o `validate` avisa que o gate de PR não roda sozinho. Valor
   não escalar em chave escalar passa a ser violation para toda chave, por ser a mesma causa.
+
+## Adendo — 2026-12-30 (issue #720): as actions dos workflows gerados e deste repositório são fixadas por SHA
+
+**Contexto.** Os templates de `trackfw-gate.yml` e `trackfw-validate.yml` (`internal/generators/scaffold.go` e
+`scaffold_doctor.go`) emitem `actions/checkout@v7` e `actions/setup-go@v7`, que são tags mutáveis. Um consumidor (o CMDB)
+fixa os 59 `uses:` externos por SHA e reprova no pre-push qualquer `uses:` sem SHA. Cada `trackfw update` desfaz a fixação
+nos dois arquivos gerenciados. Os workflows deste repositório também usam tag: são 86 `uses:` de 10 actions distintas, um
+deles por branch (`pypa/gh-action-pypi-publish@release/v1`).
+
+**Decisão (KG, 2026-12-30).**
+- **D1.** Todo `uses:` externo, nos templates gerados e em `.github/workflows/*.yml` deste repositório, tem a forma
+  `owner/repo@<sha de 40 hex> # vX.Y.Z`. O SHA é o commit para o qual a tag resolve, e o comentário traz a tag exata, não a
+  major.
+- **D2.** Os templates leem os pins de uma tabela única em Go. Nenhum template escreve um SHA literal.
+- **D3.** A atualização é forçada, não lembrada:
+  - um `.github/dependabot.yml` (`package-ecosystem: github-actions`) atualiza os workflows deste repositório;
+  - um teste Go reprova quando um pin da tabela difere do pin da mesma action em `.github/workflows/`, ou quando um `uses:`
+    externo deste repositório não está fixado por SHA. Por isso o PR do Dependabot fica vermelho até alguém atualizar a
+    tabela.
+  - Medido em 2026-12-30: o `trackfw doctor` não serve para isso, porque não é gate de CI e já acusa o `trackfw-gate.yml`
+    deste repositório como `scaffold-divergent`.
+- **D4.** A regra do adendo de 2026-10-24 continua valendo: o `update` não preserva uma referência `uses:` editada à mão. A
+  opção 2 da issue foi rejeitada, porque contradiz o ADR-2026-08-27 (a propriedade dos arquivos é dada pelo caminho) e
+  porque o defeito está no template.
+
+**Consequência.** Depois do upgrade, o doctor acusa como `scaffold-divergent` o consumidor que ainda tiver `@v7` em disco.
+O `trackfw update` corrige isso, e a nota de release precisa avisar.
+
+**Rejeitada:**
+- Um passo manual no protocolo de release para conferir os SHAs: depende de memória, e é a classe de controle que este
+  projeto já pagou para abandonar.
+- Pin por major (`@v7`) com allowlist no gate do consumidor: transfere o risco para o consumidor.
+
+**Complemento após o red team (2026-12-30, `docs/seguranca/2026-12-30-redteam-actions-por-sha.md`).**
+- **`docker://`** só fica isento com digest (`@sha256:<64 hex>`). Por tag é referência mutável, e o teste reprova.
+- **Action local (`./`)** só é aceita quando aponta para `./.github/workflows/`, que o teste lê. Uma composite action local
+  reprova até o teste passar a ler o `action.yml` dela. Hoje não existe nenhuma.
+- **Resíduo aceito:**
+  - o teste confere forma e coerência, não a autenticidade do SHA; num PR do Dependabot, isso é da revisão humana;
+  - o `goreleaser-action` está fixado, mas baixa o GoReleaser `version: latest`;
+  - o `pypa/gh-action-pypi-publish` executa uma imagem por tag de registry;
+  - os passos `run:` que instalam ferramentas sem versão fixa, exceto os do `release.yml` (complemento de 2026-12-31).
+
+**Complemento de 2026-12-31 (KG): os `pip install` do `release.yml` também são fixados.** Eles leem
+`.github/requirements/release.txt`, com versão exata e hash, por `--require-hashes` e `--only-binary :all:`. O pacote `build`
+sai, porque o release não o usa. O Dependabot (`pip`) atualiza o arquivo. O job `package-smoke` instala por ele em todo PR,
+porque os jobs de publicação só rodam com tag, e um hash errado só apareceria no meio de um release.

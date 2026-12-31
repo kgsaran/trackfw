@@ -298,8 +298,11 @@ func TestBuildGitHubActionsWorkflowContent_ProducerContext(t *testing.T) {
 	if !strings.Contains(producer, "run: go build -o /usr/local/bin/trackfw ./cmd/trackfw") {
 		t.Errorf("producer template missing 'go build -o /usr/local/bin/trackfw ./cmd/trackfw'\ngot:\n%s", producer)
 	}
-	if !strings.Contains(producer, "uses: actions/setup-go@v7") {
-		t.Errorf("producer template missing 'uses: actions/setup-go@v7'\ngot:\n%s", producer)
+	if want := "uses: " + actionRef("actions/setup-go") + "\n"; !strings.Contains(producer, want) {
+		t.Errorf("producer template missing %q\ngot:\n%s", want, producer)
+	}
+	if mutableTagRef.MatchString(producer) {
+		t.Errorf("producer template must not reference an action by mutable tag\ngot:\n%s", producer)
 	}
 	if !strings.Contains(producer, "go-version-file: go.mod") {
 		t.Errorf("producer template missing 'go-version-file: go.mod'\ngot:\n%s", producer)

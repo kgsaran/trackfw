@@ -190,45 +190,47 @@ check_producer_no_go_install() {
   return 0
 }
 
-# check_action_pins FILE MIN_VERSION
-# Verifies that actions/checkout and actions/setup-go in FILE use @vN where N >= MIN_VERSION.
-# Detects action version regression (AC4).
-check_action_pins() {
-  local file=$1 min=$2
-  for action in "actions/checkout" "actions/setup-go"; do
-    local rv
-    # `|| true` prevents set -euo pipefail from aborting when grep finds no match —
-    # the caller gets rv="" and the -z check below emits the "pin não encontrado" message
-    # instead of an opaque pipeline failure (distinguishes "not found" from "grep failed").
-    rv=$(grep -m1 "uses: ${action}@v" "$file" | sed -n 's/.*@v\([0-9]*\).*/\1/p') || true
-    if [ -z "$rv" ]; then
-      echo "${action} pin não encontrado em $file"
+# check_pinned_action FILE ACTION MIN_MAJOR
+# Every `uses: ACTION@...` in FILE must have the form `@<40 hex> # vX.Y.Z` (#720,
+# ADR-2026-08-28 addendum), and every major in the version comment must be >= MIN_MAJOR.
+check_pinned_action() {
+  local file=$1 action=$2 min=$3
+  local stripped total strict majors major
+  stripped=$({ grep -v '^[[:space:]]*#' "$file" || true; })
+  total=$( { grep -c "uses: ${action}@" <<<"$stripped" || true; } )
+  if [ "$total" -eq 0 ]; then
+    echo "${action} pin not found in $file"
+    return 1
+  fi
+  strict=$( { grep -c "uses: ${action}@[0-9a-f]\{40\} # v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*[[:space:]]*$" <<<"$stripped" || true; } )
+  if [ "$strict" -ne "$total" ]; then
+    echo "${action} is not in the form @<40 hex> # vX.Y.Z in every occurrence ($strict of $total) in $file"
+    return 1
+  fi
+  # `strict` equals `total` > 0 here, so the capture below has one major per occurrence.
+  majors=$( { sed -n "s|.*uses: ${action}@[0-9a-f]* # v\([0-9]*\)\..*|\1|p" <<<"$stripped" || true; } )
+  while read -r major; do
+    if [ "$major" -lt "$min" ]; then
+      echo "${action} major v${major} is lower than the minimum v${min}"
       return 1
     fi
-    if [ "$rv" -lt "$min" ]; then
-      echo "${action}@v${rv} é inferior ao mínimo esperado @v${min}"
-      return 1
-    fi
-  done
+  done <<<"$majors"
   return 0
 }
 
-# check_checkout_pin FILE MIN
-# Verifies that actions/checkout in FILE uses @vN where N >= MIN_VERSION.
-# Used for the consumer gate template which has checkout but no setup-go.
-check_checkout_pin() {
+# check_action_pins FILE MIN_MAJOR
+# actions/checkout and actions/setup-go, both required (producer templates).
+check_action_pins() {
   local file=$1 min=$2
-  local rv
-  rv=$(grep -m1 "uses: actions/checkout@v" "$file" | sed -n 's/.*@v\([0-9]*\).*/\1/p') || true
-  if [ -z "$rv" ]; then
-    echo "actions/checkout pin não encontrado em $file"
-    return 1
-  fi
-  if [ "$rv" -lt "$min" ]; then
-    echo "actions/checkout@v${rv} é inferior ao mínimo esperado @v${min}"
-    return 1
-  fi
+  check_pinned_action "$file" "actions/checkout" "$min" || return 1
+  check_pinned_action "$file" "actions/setup-go" "$min" || return 1
   return 0
+}
+
+# check_checkout_pin FILE MIN_MAJOR
+# Used for the consumer templates, which have checkout but no setup-go.
+check_checkout_pin() {
+  check_pinned_action "$1" "actions/checkout" "$2"
 }
 
 # check_gate_producer_no_install FILE
@@ -370,12 +372,25 @@ rm -f "$FALS/dv-producer-go-install.yml.bak"
 assert_check_fails "falsify/discover-workflow/producer-has-go-install" "template de produtor contém 'run: go install'" \
   check_producer_no_go_install "$FALS/dv-producer-go-install.yml"
 
-# (7) regressão de versão de action no template de consumidor discover → reprova (AC4).
+# (7a) action back to a mutable tag in the discover consumer template → rejected (#720).
 # Uses check_checkout_pin because the consumer template no longer has setup-go (ADR-2026-10-30).
+cp "$RUN1/dv_go_consumer.yml" "$FALS/dv-consumer-action-tag.yml"
+sed -i.bak 's|actions/checkout@[0-9a-f]\{40\} # v[0-9.]*|actions/checkout@v7|' "$FALS/dv-consumer-action-tag.yml"
+rm -f "$FALS/dv-consumer-action-tag.yml.bak"
+if cmp -s "$FALS/dv-consumer-action-tag.yml" "$RUN1/dv_go_consumer.yml"; then
+  fail "falsify/discover-workflow/consumer-action-tag-noop" "sed was a no-op — falsified file equals the original"
+fi
+assert_check_fails "falsify/discover-workflow/consumer-action-tag" "actions/checkout is not in the form @<40 hex> # vX.Y.Z" \
+  check_checkout_pin "$FALS/dv-consumer-action-tag.yml" 7
+
+# (7b) lower major in the version comment → rejected (AC4).
 cp "$RUN1/dv_go_consumer.yml" "$FALS/dv-consumer-action-regression.yml"
-sed -i.bak "s|actions/checkout@v7|actions/checkout@v4|" "$FALS/dv-consumer-action-regression.yml"
+sed -i.bak 's|\(actions/checkout@[0-9a-f]\{40\} # \)v[0-9]*\.|\1v4.|' "$FALS/dv-consumer-action-regression.yml"
 rm -f "$FALS/dv-consumer-action-regression.yml.bak"
-assert_check_fails "falsify/discover-workflow/consumer-action-regression" "actions/checkout@v4 é inferior" \
+if cmp -s "$FALS/dv-consumer-action-regression.yml" "$RUN1/dv_go_consumer.yml"; then
+  fail "falsify/discover-workflow/consumer-action-regression-noop" "sed was a no-op — falsified file equals the original"
+fi
+assert_check_fails "falsify/discover-workflow/consumer-action-regression" "actions/checkout major v4 is lower than the minimum v7" \
   check_checkout_pin "$FALS/dv-consumer-action-regression.yml" 7
 
 # (8) consumer discover com env e passo de instalação comentados → reprova nos checks

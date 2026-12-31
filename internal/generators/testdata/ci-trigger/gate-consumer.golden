@@ -10,7 +10,7 @@ jobs:
     env:
       TRACKFW_VERSION: "TRACKFW_VERSION_PLACEHOLDER"
     steps:
-      - uses: actions/checkout@v7
+      - uses: PIN(actions/checkout)
 
       - name: Install trackfw
         run: |

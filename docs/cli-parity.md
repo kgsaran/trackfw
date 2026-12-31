@@ -8443,7 +8443,7 @@ por caminho, não por manifesto (ADR-2026-08-27).
 | `scaffold-divergent` | artefato de scaffold existe em disco mas o conteúdo difere do template que o binário atual geraria | `trackfw update` — a mensagem é neutra quanto à culpa (AC16): não há stamp de versão no artefato, então nem o binário nem o projeto podem ser identificados como o lado defasado |
 | `scaffold-missing` | artefato de scaffold que deveria existir está ausente do disco | `trackfw update` |
 | `scaffold-wrong-mode` | artefato de scaffold existe com conteúdo correto, mas o bit de execução do owner está ausente (`mode & 0o100 == 0`) em um artefato que deve ser executável | `trackfw update` — o `update` restaura o conteúdo **e** o modo (ver AC9 abaixo) |
-| `scaffold-workflow-duplicated` | `trackfw-gate.yml` e `trackfw-validate.yml` estão ambos presentes como arquivos regulares — executam o mesmo `trackfw validate` com instaladores diferentes (`ADR-2026-09-29` D3). **Advisory, não bloqueante.** O `gate.yml` é o canônico; o consumidor decide se remove o `validate.yml` **após verificar** que `governance-go-install` não está nos `required_status_checks` do repositório (o produto não pode verificar isso) | Nenhum comando automático — a mensagem descreve o que verificar antes de remover `trackfw-validate.yml` manualmente |
+| `scaffold-workflow-duplicated` | `trackfw-gate.yml` e `trackfw-validate.yml` estão ambos presentes como arquivos regulares — executam o mesmo `trackfw validate` com instaladores diferentes (`ADR-2026-09-29` D3). **Advisory, não bloqueante.** Com `ci: github-actions`, o `gate.yml` é o canônico e o consumidor decide se remove o `validate.yml` **após verificar** que `governance-go-install` não está nos `required_status_checks` do repositório (o produto não pode verificar isso). Sem a chave, ou com outro valor, só o `validate.yml` é atualizado pelo `trackfw update` | Nenhum comando automático. Com `ci: github-actions`, a mensagem descreve o que verificar antes de remover `trackfw-validate.yml` manualmente. Sem `ci: github-actions`, ela dá duas saídas: declarar a chave para o `gate.yml` passar a ser gerenciado, ou remover o `gate.yml`; nos dois casos, só se remove um workflow depois de conferir que o job dele não está nos `required_status_checks` |
 
 As quatro classes acima têm `claim` zerado (`kind`, `item`, `target`, `surface`, `scope` = string vazia)
 — artefatos de scaffold nunca têm entrada no manifesto.
@@ -8489,7 +8489,8 @@ tabela.)
 
 🔴 **`scaffold-workflow-duplicated` é presença-em-disco, não `ci:` (#484).** O aviso do D3 sai
 sempre que `trackfw-gate.yml` **e** `trackfw-validate.yml` existem como arquivos regulares — **mesmo
-que o `trackfw.yaml` não declare `ci:`**. Até a #484 ele vivia dentro do `switch cfg.CI`, e um
+que o `trackfw.yaml` não declare `ci:`**. A chave `ci:` muda só o texto do remédio,
+não se o aviso sai. Até a #484 ele vivia dentro do `switch cfg.CI`, e um
 projeto com os dois arquivos e sem a chave nunca o recebia. Medido com três braços, mesmos dois
 arquivos no disco, mudando só a linha `ci:`:
 
@@ -8621,10 +8622,72 @@ mesmo binário não reporta `updated` na segunda chamada.
 (3 famílias de template — GitHub Actions gate, GitLab CI, Discover validate — em variantes
 consumer/producer) em sandbox e valida invariantes, nomeando a divergência quando falha; falsifica
 nas duas direções — template sem `TRACKFW_VERSION`, com versão diferente da que o binário reporta,
-sem `timeout-minutes`/`timeout: 10 minutes`, e qualquer template de consumidor com `releases/latest`
+sem `timeout-minutes`/`timeout: 10 minutes`, action de volta para tag (`@v7`), major inferior no
+comentário de versão do pin, e qualquer template de consumidor com `releases/latest`
 em vez de `releases/download/v${TRACKFW_VERSION}/install.sh` — todos reprovam com a razão que o
 **próprio gate** emite. Guarda de vacuidade, guarda de no-op para os vetores de falsificação, e
 idempotência (segundo dump; byte-idêntico ao primeiro como verificação de estabilidade) inclusas.
+
+#### Actions fixadas por SHA (#720, adendo de 2026-12-30 da ADR-2026-08-28)
+
+<!-- trackfw-contract: gate=scripts/check-ci-workflow-pin-parity.sh,internal/generators/action_pins_test.go,internal/generators/scaffold_test.go,internal/generators/release_python_deps_test.go -->
+
+Todo `uses:` externo dos templates `trackfw-gate.yml` e `trackfw-validate.yml` sai na forma
+`owner/repo@<sha40> # vX.Y.Z`: o SHA é o commit executado, e o comentário diz a release
+correspondente. Nenhum template emite tag mutável.
+
+A tabela única de pins fica em `internal/generators/action_pins.go` (`actionPins`) e contém só as
+actions que os templates usam (`actions/checkout` e `actions/setup-go`).
+
+**Como um pin é atualizado:**
+
+1. O Dependabot (`.github/dependabot.yml`) abre um PR que troca o SHA e o comentário em
+   `.github/workflows/`.
+2. O PR fica vermelho: `internal/generators/action_pins_test.go` exige que a tabela e os workflows
+   deste repositório tenham o mesmo pin.
+3. No mesmo PR, atualizar a linha da action em `internal/generators/action_pins.go`. Se a mudança
+   de pin foi feita à mão e não editou `.github/workflows/trackfw-gate.yml` e
+   `trackfw-validate.yml`, editar também os dois.
+4. O PR fica verde. Os goldens e os hashes dos testes normalizam o pin para `PIN(owner/repo)`, então
+   nenhum deles repete o SHA e nenhum precisa ser editado.
+
+O mesmo teste exige a forma SHA, com um único pin por action, para as actions que só existem nos
+workflows deste repositório. Duas referências são aceitas sem SHA de commit:
+
+- `docker://` somente com digest (`@sha256:<64 hex>`). Por tag é referência mutável, e o teste
+  reprova.
+- `./` somente como `uses:` de job (reusable workflow) apontando para um `.yml`/`.yaml` direto em
+  `./.github/workflows/`, que o teste lê. Outra action local reprova, porque o `action.yml` dela não
+  é verificado.
+
+O teste também reprova um workflow que não seja texto UTF-8 (UTF-16, byte inválido ou NUL; BOM
+UTF-8 é aceito) e um workflow com CR isolado, U+0085, U+2028 ou U+2029.
+
+**O que o `update` não preserva:** um `uses:` editado à mão nos workflows gerenciados é reescrito
+com o pin da tabela. Um consumidor com SHA mais novo que o da tabela volta para o da tabela.
+
+**Projeto com os dois workflows:** com `ci: github-actions`, o `update` atualiza os dois; sem a chave, só o
+`trackfw-validate.yml`. O D2 da `ADR-2026-09-29` impede
+apenas a **criação** do segundo (adendo de 2026-12-30): com `trackfw-validate.yml` presente e
+`trackfw-gate.yml` ausente, o `gate.yml` não é criado. Symlink no lugar do `gate.yml` não conta como
+arquivo existente, e nada é escrito através dele.
+
+**Dependências Python do release (deste repositório, não dos templates):** o `release.yml` e o job
+`package-smoke` do `quality.yml` instalam por `.github/requirements/release.txt`, com
+`--force-reinstall --require-hashes --only-binary :all:`. O `--force-reinstall` faz o pip conferir o
+hash mesmo com o pacote já instalado. Cada linha tem `nome==versão` e um ou mais `--hash=sha256:<hex>`;
+o arquivo aceita só ASCII imprimível, tab e quebra de linha, sem declaração `coding:`/`coding=`.
+O Dependabot (`pip`) propõe versão e hash juntos, e o `package-smoke` exercita o arquivo no próprio
+PR. `internal/generators/release_python_deps_test.go` reprova no `release.yml` qualquer comando que
+mencione `pip` fora dessa forma (o mesmo vale para o job `package-smoke`). Para acrescentar uma
+ferramenta, acrescente a linha dela (e as das dependências dela) no arquivo.
+
+O mesmo teste segue os scripts do repositório que o `release.yml` chama, e os que eles citam por
+caminho, e reprova `pip install` neles; texto de mensagem entra numa lista de exceções pela linha
+exata. No `release.yml` são reprovados `uses: ./` e qualquer `make` que não seja `make test`, cujo
+`Makefile` o teste lê. Só o `pip` é verificado: outros instaladores (`uvx`, `poetry`, `npx`, `go
+install`, `curl | sh`), os hooks do `.goreleaser.yaml`, módulos Python importados e nomes de comando
+montados em tempo de execução ficam fora.
 
 #### Assimetria residual — `init` do Python sem `--ci`/`--hooks` (fora de escopo)
 
@@ -8652,8 +8715,9 @@ imprevisivelmente — um portão que parece fechado sem estar.
 > ⚠️ **Atualização 2026-09-29 (`ADR-2026-09-29`, D2 — fechado em ambos os lados pelo ML-1D):** o
 > parágrafo acima descreve o estado que produziu o defeito do PR #241, e está no passado de
 > propósito. Desde a `ADR-2026-09-29`:
-> - `init` e `update` **não** escrevem `trackfw-gate.yml` quando `trackfw-validate.yml` já existe
->   como arquivo regular (ML-1A, `generateGitHubActionsWorkflow`, `scaffold.go`).
+> - `init` e `update` **não** criam `trackfw-gate.yml` quando `trackfw-validate.yml` já existe
+>   como arquivo regular (ML-1A, `generateGitHubActionsWorkflow`, `scaffold.go`). Um
+>   `trackfw-gate.yml` que já existe como arquivo regular é atualizado (adendo de 2026-12-30).
 > - `discover --init` **não** escreve `trackfw-validate.yml` quando `trackfw-gate.yml` já existe
 >   como arquivo regular (ML-1D, `writeCIWorkflow`, `discover.go`). Simetria com o ponto anterior —
 >   a assimetria (só um lado guardava) era o defeito.
