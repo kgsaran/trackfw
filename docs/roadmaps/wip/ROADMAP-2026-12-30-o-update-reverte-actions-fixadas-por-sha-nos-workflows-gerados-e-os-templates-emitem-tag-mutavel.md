@@ -204,12 +204,28 @@ verde: `release.yml` antigo, sem exigir `--require-hashes`, sem exigir `--only-b
 opcional. Todas reprovam no teste esperado.
 
 ### ML-3B — Red team das dependências do release
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** hades-tf
 **Dependencies:** ML-3A.
 **Files affected:** `docs/seguranca/2026-12-30-redteam-actions-por-sha.md`
 **Acceptance criteria:**
-- [ ] O teste do ML-3A foi atacado com grafias alternativas de `pip install`, com veredito escrito
+- [x] O teste do ML-3A foi atacado com grafias alternativas de `pip install`, com veredito escrito
+
+**Auditoria do arquiteto (2026-12-31):** aceito. Veredito reprovado por D1: o teste não lê os scripts que o `release.yml` chama.
+Nenhum deles instala pacote hoje. D1, D3 e R1–R3 vão para o ML-3C.
+
+### ML-3C — Corretivo do red team do release
+**Status:** 🔄 In progress
+**Agente:** ares-tf
+**Dependencies:** ML-3B.
+**Files affected:** `internal/generators/release_python_deps_test.go`, `.github/workflows/release.yml`, `.github/workflows/quality.yml`, `docs/cli-parity.md`
+**Escopo:** D1 (scripts chamados pelo `release.yml`, `make` e `uses: ./`), D3 (`--force-reinstall`, para o pip conferir o hash mesmo
+com o pacote já instalado) e R1–R3 (byte de controle, cookie `coding` e `#` depois de substituição de comando).
+**Fora, com motivo:** D2, porque são instaladores que não são pip, e o AC11 cobre o pip; D4, porque reprovar a mais é barulhento e não deixa
+passar referência mutável; R4, porque é ofuscação deliberada de quem já pode editar o workflow e o teste.
+**Acceptance criteria:**
+- [ ] Cada vetor de D1, D3 e R1–R3 vira caso de teste que reprova
+- [ ] Os scripts que o `release.yml` chama hoje passam, e a lista medida não é vazia
 
 ## Wave 4 — Fechamento
 > Dependencies: Wave 3.

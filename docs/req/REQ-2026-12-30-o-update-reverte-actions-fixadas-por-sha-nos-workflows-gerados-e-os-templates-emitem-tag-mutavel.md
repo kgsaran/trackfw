@@ -59,7 +59,8 @@ Decisão: o adendo de 2026-12-30 da ADR-2026-08-28 (D1–D4).
   hash fixos.
   - Os dois passos leem `.github/requirements/release.txt` com `--require-hashes` e `--only-binary :all:`.
   - O pacote `build` sai, porque nada no release o usa.
-  - Um teste Go reprova um `pip install` do `release.yml` fora dessa forma, e uma linha do arquivo sem `==` ou sem hash.
+  - Um teste Go reprova um `pip install` fora dessa forma, no `release.yml` ou nos scripts que ele chama, e uma linha do
+    arquivo sem `==` ou sem hash.
   - O Dependabot (`pip`) cobre o arquivo, e o job `package-smoke` do `quality.yml` instala por ele em todo PR.
 
 ## Negative scope

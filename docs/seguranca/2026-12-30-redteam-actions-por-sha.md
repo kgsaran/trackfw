@@ -428,3 +428,99 @@ N3 e N5 não mudaram de severidade.
 - `make quality`, `make parity*`, `go test ./...` e os gates de script, fora o `check-workflow-yaml.py`.
 - Windows (junção, hardlink NTFS) e o `doctor` deste repositório (AC7).
 - As 20 primeiras mutações de `PIN` rodaram com `-run TestActionPins_`, o que basta para provar que o pacote reprova.
+
+## ML-3B: red team das dependências Python do release (2026-12-31)
+
+Alvo: commit `74a08d6e`. **Veredito: REPROVADO, com um bloqueante (D1).** Nos `run:` do `release.yml` o teste pega as
+grafias plausíveis de `pip install`. Ele não lê os scripts que o `release.yml` chama: um `pip install` sem hash acrescentado
+num deles, num PR comum, passa verde. Hoje nenhum script instala nada, então a lacuna é do gate, não uma instalação viva.
+
+**Critério:** uso a definição de bloqueante do handoff (referência mutável que alguém escreveria por engano ou num PR comum e
+passa verde), restrita a dependências Python, que são o objeto deste red team, no `release.yml` e nos scripts que ele chama.
+Pela letra do AC11 ("um `pip install` do `release.yml`"), D1 seria não bloqueante; adotei o critério do handoff.
+
+### Método
+
+- Controle: `go test -run TestReleasePythonDeps_ ./internal/generators/ -count=1` verde.
+- 72 workflows-vetor e 15 arquivos de requisitos passados às funções reais (`go test -overlay`, teste só no scratchpad).
+- Oráculo independente: os `run:` dos vetores executados em `bash -eo pipefail` com `pip`, `python`, `uv`, `npm`, `curl` e
+  outros substituídos por registradores. Ele responde "houve instalação sem hash?", sem usar o tokenizador do teste. Vetores
+  com `shell:`, `uses:`, `container:` ou `${{ }}` ficaram fora do oráculo (avaliados por leitura).
+- pip 26.2.2 real, Python 3.12, `--no-index` com a wheel `packaging-26.4` baixada. O sha256 confere com o do arquivo.
+
+### 1. Código de terceiro sem versão ou hash fixo no release
+
+`pip install` (`release.yml:306` e `:412`) está fixado. Não há `pip`, `npx`, `go run x@v` nem `curl | sh` nos scripts chamados,
+incluído o `lib-crlf-normalize.sh`. A única ocorrência de `pip install` neles é texto de erro (`build_wheel.py:63,67`).
+O `curl` de `check-channels-content.sh:146,160` e o `npm pack` de `:171` baixam os artefatos do próprio trackfw para inspeção
+(`zipfile`/`tarfile`), sem executá-los. O `npm/package.json` não tem script de ciclo de vida, e o `go.mod` pede `1.25.2` exato.
+
+O que continua flutuando:
+
+| Onde em `release.yml` | O que flutua | Classe |
+|---|---|---|
+| `:93` | GoReleaser `version: latest` | #724, não reanalisado |
+| `:369` | imagem do `gh-action-pypi-publish` | resíduo aceito |
+| `:153`, `:233` | `node-version: '20'` (último 20.x) e o npm que vem nele, que roda com `NODE_AUTH_TOKEN` (`:212`, `:269`) | resíduo de toolchain |
+| `:294`, `:408` | `python-version: '3.12'` e o pip que vem nele, que é quem confere o hash | resíduo de toolchain |
+| `:33`, `:59`, `:119`, `:224`, `:285`, `:397` | `runs-on: ubuntu-latest`, com `bash`, `curl` e `gh` (`:423`) da imagem | resíduo de plataforma |
+
+### 2. Achados
+
+| # | Severidade | Vetor | Medido | Menor correção |
+|---|---|---|---|---|
+| D1 | **Bloqueante** (scripts) | `pip install build` num script chamado pelo workflow (`bash scripts/x.sh`), num alvo `make`, numa action local (`uses: ./.github/actions/x`) ou num workflow reutilizável (`uses: ./…yml` no job) | teste verde nos quatro; o oráculo registrou `pip install build` sem hash em script e `make` (os dois `uses:` avaliados por leitura: o teste só lê `jobs.*.steps[*].run`) | no teste, ler os scripts que o `release.yml` cita, os que eles carregam com `.`/`source` e o `Makefile` (`make test`), e reprovar linha não comentada com `pip…install`, com exceção nomeada para as duas mensagens de `build_wheel.py:63,67`; reprovar também `uses: ./` no `release.yml` (não há nenhum hoje) |
+| D2 | Não bloqueante | outros instaladores: `uvx`, `uv tool run`, `poetry`, `pdm`, `hatch`, `conda`, `python -m easy_install`, `python setup.py install`, `gem`, `npx`, `npm install -g npm@latest`, `go install …@latest`, `curl \| sh`, `docker run …:latest` | teste verde em todos; oráculo: sem hash em todos | se o KG quiser o mesmo mecanismo fechado para todo o release, lista fechada de comandos proibidos; no mínimo, o `cli-parity.md` dizer que só `pip` é verificado |
+| D3 | Não bloqueante | o `package-smoke` só prova o hash se `packaging` não estiver instalado no runner | com `packaging==26.4` já instalado e hash trocado no arquivo: `Requirement already satisfied`, rc=0; em instalação limpa: `DO NOT MATCH THE HASHES`, rc=1 | acrescentar `--force-reinstall` aos três passos e às opções aceitas pelo checker. Medido com `packaging` já instalado e hash trocado: rc=1, `DO NOT MATCH THE HASHES`. O mesmo vale para `release.yml:306` e `:412` |
+| D4 | Não bloqueante (falso positivo) | legítimos reprovados: `2>&1`, `> /dev/null`, `if python -m pip install …; then`, `--no-deps`, `--no-cache-dir`, `--disable-pip-version-check`, `-r ./.github/…`, `-r "$GITHUB_WORKSPACE/…"`, `venv/bin/python -m pip`, `PIP_…=1` antes do comando, `pip --version`, `ensurepip`, `echo` com "pip", "pipeline" ou `${PIPESTATUS[@]}` | todos reprovam; o oráculo não registrou instalação sem hash em nenhum | nenhuma obrigatória: é o desenho fechado. `PIPESTATUS`/`pipeline` se resolvem casando `pip` como palavra, à custa de mais superfície |
+| R1 | Resíduo | arquivo de requisitos: `# c` + byte `0x1C`, `0x1D` ou `0x1E` + `build` | o checker vê um comentário (lista vazia); o pip vê o requisito `build` (`No matching distribution found for build`) | aceitar só ASCII imprimível, `\n` e `\t` |
+| R2 | Resíduo | arquivo de requisitos com `# -*- coding: utf-7 -*-` e `+AAo-build` | checker vazio; o pip decodifica pelo cookie (PEP 263) e vê `build` | reprovar `coding[:=]` no arquivo |
+| R3 | Resíduo | `` echo `date`#; pip install build `` ou `echo $(date)#; pip install build` numa linha de `run:` | teste verde nos dois; no bash o `#` continua a palavra e o `pip install` executou (oráculo). Em `(true)#;` o bash trata como comentário, igual ao teste | só abrir comentário quando o `#` estiver no início ou depois de espaço, `\n`, `;`, `&` ou `\|` |
+| R4 | Resíduo | `shell: python` ou `shell:` customizado, nome montado (`'p'+'ip'`), `run: ${{ matrix.cmd }}`, `$GITHUB_PATH`/`PYTHONPATH` sombreando `python` | teste verde | nenhuma |
+
+A correção de R3 faz `(true)#; …` passar a ser reprovado, um falso positivo novo e inofensivo. R1 a R3 exigem editar de propósito o arquivo ou o workflow. As correções de R1, R2 e R3 foram medidas numa cópia: os vetores
+passam a reprovar e os testes `TestReleasePythonDeps_*` existentes continuam verdes.
+
+**Por que D2 não bloqueia:** pelo mesmo critério, os instaladores Python que o teste não vê (`uvx`, `poetry`, `pdm`,
+`hatch`, `conda`) não existem no release e exigiriam acrescentar também a ferramenta (`pipx` é reprovado); `setup.py` e
+`easy_install` não têm o que instalar neste repositório. `npm`, `npx`, `go` e `curl` não são dependências Python: ficam como
+lacuna do mesmo mecanismo da #720, para o KG decidir o escopo.
+
+### `env:`, `working-directory`, `$GITHUB_ENV`, `shell:` e `ensurepip`
+
+- `env:` com `PIP_*` em workflow, job ou step: o teste **não lê** (verde). Não vira instalação sem hash, porque
+  `--require-hashes` está na linha de comando. Medido: `PIP_REQUIREMENT=extra.txt` sem hash faz o comando falhar (rc=1), também
+  com `PIP_REQUIRE_HASHES=0`; `PIP_NO_BINARY=:all:` e `PIP_ONLY_BINARY=:none:` não mudaram o resultado.
+- `working-directory` (step ou `defaults` do job) e `cd` antes do comando: verde. O `-r` relativo passa a ler outro arquivo, que
+  o checker não vê. O pip ainda exige hash, então não é referência mutável; é um arquivo fora do teste e do Dependabot.
+- `$GITHUB_ENV` e `export` com `PIP_*`: reprovados, porque a palavra contém "pip". Com `PYTHONPATH` ou `$GITHUB_PATH`: verdes (R4).
+- `shell: pwsh` com continuação por crase: reprovado. `shell: python` e customizado: R4.
+- `python -m ensurepip`: reprovado. Instala só o pip embutido no interpretador.
+
+### 3. Arquivo de requisitos contra o pip
+
+Divergências que o checker aceita: só R1 e R2. Marcador de ambiente, NBSP, BOM, variável `${…}` no nome, hash colado em `#` e
+espaço depois da `\` são reprovados. Continuação em comentário no fim da linha: o checker e o pip descartam o mesmo trecho.
+
+### 4. O que o `package-smoke` prova
+
+Roda em todo `pull_request`, sem filtro de caminho, e está em `.github/required-status-checks.txt`. Instala o mesmo arquivo em
+Python 3.12 e depois o `build_wheel.py`, que falha sem `packaging` (sem fallback), roda em seguida. A wheel gerada não tem
+`Requires-Dist`, então o `pip install "$WHEEL"` de `smoke-integration-packages.sh:152` não puxa nada do índice. A afirmação do
+`cli-parity.md` ("exercita o arquivo no próprio PR") vale, com a condição de D3. Ele não exercita o `verify-pypi-channel.py` nem
+o `check-channels-content.sh --published`, que também usam `packaging` e têm fallback sem ele.
+
+**Dependabot:** o fetcher do `dependabot-core` (`main`, lido em 2026-12-31) aceita qualquer `.txt` do diretório cujas linhas
+casem com `VALID_REQ_TXT_REQUIREMENT`. Executei essa expressão sobre o `release.txt` com Ruby 2.6: casa, e extrai nome, versão
+e hash.
+
+### Não medido
+
+- Nada rodou no GitHub Actions: nem `release.yml`, nem `package-smoke`, nem um PR do Dependabot.
+- Se o Python 3.12 do `setup-python` já traz `packaging` (condição de D3).
+- Se `python` (que instala) e `python3` (que roda os scripts) são o mesmo interpretador no runner. Se não forem, o
+  `verify-pypi-channel.py` cai no fallback sem `packaging` e o hash conferido não é o do pacote usado.
+- A correção proposta para D1 não foi implementada; as de R1 a R3 só foram aplicadas numa cópia.
+- pip da versão que o runner usa, se diferente da 26.2.2; Linux (medi em macOS).
+- Branch protection real: li só o arquivo de required checks.
+- Cache do `setup-go` no job `release` e permissão `id-token: write` no nível do workflow: fora deste escopo.
