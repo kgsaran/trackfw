@@ -55,6 +55,12 @@ Decisão: o adendo de 2026-12-30 da ADR-2026-08-28 (D1–D4).
   continua não sendo criado (adendo de 2026-12-30 da ADR-2026-09-29).
 - [ ] **AC10:** atualizar o pin de uma action dos templates exige mudar só os workflows e a tabela. Nenhum golden, hash ou
   teste repete o SHA, e a falha do teste diz qual arquivo editar.
+- [ ] **AC11:** (decisão do KG em 2026-12-31) os `pip install` do `release.yml` instalam só o que o release usa, com versão e
+  hash fixos.
+  - Os dois passos leem `.github/requirements/release.txt` com `--require-hashes` e `--only-binary :all:`.
+  - O pacote `build` sai, porque nada no release o usa.
+  - Um teste Go reprova um `pip install` do `release.yml` fora dessa forma, e uma linha do arquivo sem `==` ou sem hash.
+  - O Dependabot (`pip`) cobre o arquivo, e o job `package-smoke` do `quality.yml` instala por ele em todo PR.
 
 ## Negative scope
 
@@ -63,6 +69,8 @@ Decisão: o adendo de 2026-12-30 da ADR-2026-08-28 (D1–D4).
 - **Não** fixa a imagem do runner (`ubuntu-latest`) nem a versão da toolchain Go. São outra superfície e outra causa.
 - **Não** cria uma regra no `trackfw validate` que exija SHA no workflow do consumidor. O gate do consumidor é dele.
 - **Não** remove o `trackfw-validate.yml` duplicado (ADR-2026-09-29); só o mantém igual ao template.
+- **Não** fixa os outros `pip install` de `quality.yml`, `windows-census.yml` e `windows-probe.yml`. O pedido do KG cobre o
+  `release.yml`; o `package-smoke` só muda para testar o arquivo do release antes da tag.
 - **Não** toca em `internal/pathguard/testdata/corpus-pre-fix/`, que é corpus congelado.
 
 ## Linked ADR

@@ -186,4 +186,9 @@ O `trackfw update` corrige isso, e a nota de release precisa avisar.
   - o teste confere forma e coerência, não a autenticidade do SHA; num PR do Dependabot, isso é da revisão humana;
   - o `goreleaser-action` está fixado, mas baixa o GoReleaser `version: latest`;
   - o `pypa/gh-action-pypi-publish` executa uma imagem por tag de registry;
-  - os passos `run:` que instalam ferramentas sem versão fixa.
+  - os passos `run:` que instalam ferramentas sem versão fixa, exceto os do `release.yml` (complemento de 2026-12-31).
+
+**Complemento de 2026-12-31 (KG): os `pip install` do `release.yml` também são fixados.** Eles leem
+`.github/requirements/release.txt`, com versão exata e hash, por `--require-hashes` e `--only-binary :all:`. O pacote `build`
+sai, porque o release não o usa. O Dependabot (`pip`) atualiza o arquivo. O job `package-smoke` instala por ele em todo PR,
+porque os jobs de publicação só rodam com tag, e um hash errado só apareceria no meio de um release.

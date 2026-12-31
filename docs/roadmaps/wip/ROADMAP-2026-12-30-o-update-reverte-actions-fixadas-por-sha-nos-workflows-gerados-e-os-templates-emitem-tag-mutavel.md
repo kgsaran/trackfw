@@ -16,7 +16,7 @@ Issue #720. Decisão: adendo de 2026-12-30 da ADR-2026-08-28 (D1–D4).
 REQ: docs/req/REQ-2026-12-30-o-update-reverte-actions-fixadas-por-sha-nos-workflows-gerados-e-os-templates-emitem-tag-mutavel.md
 
 ## Acceptance Criteria
-- [ ] AC1–AC10 da REQ atendidos, cada um com evidência medida
+- [ ] AC1–AC11 da REQ atendidos, cada um com evidência medida
 - [ ] Wave 0 auditada antes da Wave 1
 - [ ] `make quality` rc=0 com a máquina ociosa e CI verde
 
@@ -171,10 +171,46 @@ hardlink. O git não transporta hardlink nem FIFO. Nenhum deles deixa action mut
 **Auditoria do arquiteto (2026-12-30):** aprovado. Mutações por overlay: sem a recusa de encoding, com o digest frouxo e sem
 resolver alias na chave, o teste reprova nos casos esperados.
 
-## Wave 3 — Fechamento
-> Dependencies: Wave 2.
+## Wave 3 — Dependências Python do release
+> Dependencies: Wave 2. Escopo acrescentado pelo KG em 2026-12-31: o mesmo mecanismo da #720, uma referência mutável executada
+> pelo CI, agora nos `pip install` do `release.yml`. É sequencial: o ML-3B revisa o que o ML-3A entrega.
 
-### ML-3A — `make quality`, CI e nota de release
+**Ameaça (complemento da Wave 0):** o job `publish-pypi` publica no PyPI, e hoje instala `build` e `packaging` na versão do
+dia. Uma versão comprometida rodaria nesse job, antes da publicação. O `verify-channels` instala `packaging` do mesmo jeito.
+
+**Medido em 2026-12-31:** nenhum script do release importa `build` nem chama `python -m build`. O `build_wheel.py` e o
+`verify-pypi-channel.py` só usam `packaging`, que não tem dependências.
+
+### ML-3A — `release.yml` instala por versão e hash
+**Status:** 🔄 In progress
+**Agente:** ares-tf
+**Files affected:** `.github/requirements/release.txt`, `.github/workflows/release.yml`, `.github/workflows/quality.yml`, `.github/dependabot.yml`, `internal/generators/release_python_deps_test.go`, `docs/cli-parity.md`
+**Contrato:** `packaging==26.4`, wheel com sha256 `81383611a09c1bc0b08b76e0fd5829d7c6824c65b27a6aee339da133f4233ea2` (lido na API
+do PyPI; o executor mede de novo).
+**Acceptance criteria:**
+- [ ] AC11 da REQ, com a frase de reconciliação por teste novo
+- [ ] Instalação real em venv Python 3.12 com o arquivo entregue, e reprovação com o hash alterado
+**Wave gates:**
+```bash
+test -s .github/requirements/release.txt
+go build ./...
+go test ./internal/generators/ ./internal/pathguard/ -count=1
+python3 scripts/check-workflow-yaml.py
+bash scripts/check-ci-workflow-pin-parity.sh
+```
+
+### ML-3B — Red team das dependências do release
+**Status:** ⬜ Pending
+**Agente:** hades-tf
+**Dependencies:** ML-3A.
+**Files affected:** `docs/seguranca/2026-12-30-redteam-actions-por-sha.md`
+**Acceptance criteria:**
+- [ ] O teste do ML-3A foi atacado com grafias alternativas de `pip install`, com veredito escrito
+
+## Wave 4 — Fechamento
+> Dependencies: Wave 3.
+
+### ML-4A — `make quality`, CI e nota de release
 **Status:** ⬜ Pending
 **Agente:** zeus-tf
 **Files affected:** `docs/roadmaps/`, `docs/req/`
