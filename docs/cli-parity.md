@@ -8674,11 +8674,20 @@ arquivo existente, e nada é escrito através dele.
 
 **Dependências Python do release (deste repositório, não dos templates):** o `release.yml` e o job
 `package-smoke` do `quality.yml` instalam por `.github/requirements/release.txt`, com
-`--require-hashes --only-binary :all:`. Cada linha tem `nome==versão` e um ou mais `--hash=sha256:<hex>`.
+`--force-reinstall --require-hashes --only-binary :all:`. O `--force-reinstall` faz o pip conferir o
+hash mesmo com o pacote já instalado. Cada linha tem `nome==versão` e um ou mais `--hash=sha256:<hex>`;
+o arquivo aceita só ASCII imprimível, tab e quebra de linha, sem declaração `coding:`/`coding=`.
 O Dependabot (`pip`) propõe versão e hash juntos, e o `package-smoke` exercita o arquivo no próprio
 PR. `internal/generators/release_python_deps_test.go` reprova no `release.yml` qualquer comando que
-mencione `pip` fora dessa forma (o mesmo vale para o job `package-smoke`), e no arquivo qualquer linha sem `==` ou sem hash. Para acrescentar
-uma ferramenta, acrescente a linha dela (e as das dependências dela) no arquivo.
+mencione `pip` fora dessa forma (o mesmo vale para o job `package-smoke`). Para acrescentar uma
+ferramenta, acrescente a linha dela (e as das dependências dela) no arquivo.
+
+O mesmo teste segue os scripts do repositório que o `release.yml` chama, e os que eles citam por
+caminho, e reprova `pip install` neles; texto de mensagem entra numa lista de exceções pela linha
+exata. No `release.yml` são reprovados `uses: ./` e qualquer `make` que não seja `make test`, cujo
+`Makefile` o teste lê. Só o `pip` é verificado: outros instaladores (`uvx`, `poetry`, `npx`, `go
+install`, `curl | sh`), os hooks do `.goreleaser.yaml`, módulos Python importados e nomes de comando
+montados em tempo de execução ficam fora.
 
 #### Assimetria residual — `init` do Python sem `--ci`/`--hooks` (fora de escopo)
 

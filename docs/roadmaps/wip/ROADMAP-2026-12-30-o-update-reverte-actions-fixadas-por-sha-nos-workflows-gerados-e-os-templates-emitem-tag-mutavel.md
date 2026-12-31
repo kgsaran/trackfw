@@ -215,7 +215,7 @@ opcional. Todas reprovam no teste esperado.
 Nenhum deles instala pacote hoje. D1, D3 e R1–R3 vão para o ML-3C.
 
 ### ML-3C — Corretivo do red team do release
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** ares-tf
 **Dependencies:** ML-3B.
 **Files affected:** `internal/generators/release_python_deps_test.go`, `.github/workflows/release.yml`, `.github/workflows/quality.yml`, `docs/cli-parity.md`
@@ -224,8 +224,12 @@ com o pacote já instalado) e R1–R3 (byte de controle, cookie `coding` e `#` d
 **Fora, com motivo:** D2, porque são instaladores que não são pip, e o AC11 cobre o pip; D4, porque reprovar a mais é barulhento e não deixa
 passar referência mutável; R4, porque é ofuscação deliberada de quem já pode editar o workflow e o teste.
 **Acceptance criteria:**
-- [ ] Cada vetor de D1, D3 e R1–R3 vira caso de teste que reprova
-- [ ] Os scripts que o `release.yml` chama hoje passam, e a lista medida não é vazia
+- [x] Cada vetor de D1, D3 e R1–R3 vira caso de teste que reprova
+- [x] Os scripts que o `release.yml` chama hoje passam, e a lista medida não é vazia
+
+**Auditoria do arquiteto (2026-12-31):** aprovado. Numa cópia do repositório, 13 mutações nos arquivos reais (scripts, Makefile,
+`release.yml` e `release.txt`) reprovam; o controle e um comentário com `pip install` passam. Desvio aceito: `make test` não é
+proibido, porque o `release.yml` já o usa; o teste lê a receita dele no Makefile.
 
 ## Wave 4 — Fechamento
 > Dependencies: Wave 3.

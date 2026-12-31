@@ -303,7 +303,7 @@ jobs:
         # packaging is required by build_wheel.py for PEP 440 normalization (D6-write).
         # This job publishes to PyPI, so it installs only what the file pins, by hash.
         run: |
-          python -m pip install --quiet --require-hashes --only-binary :all: -r .github/requirements/release.txt
+          python -m pip install --quiet --force-reinstall --require-hashes --only-binary :all: -r .github/requirements/release.txt
 
       - name: Copia README para o pacote PyPI
         run: cp README.md pypi/README.md
@@ -409,7 +409,7 @@ jobs:
 
       - name: Install packaging (for PEP 440 normalization)
         run: |
-          python -m pip install --quiet --require-hashes --only-binary :all: -r .github/requirements/release.txt
+          python -m pip install --quiet --force-reinstall --require-hashes --only-binary :all: -r .github/requirements/release.txt
 
       - name: Extract version from tag
         id: version

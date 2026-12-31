@@ -60,7 +60,7 @@ jobs:
           python-version: "3.12"
       # Same pinned file as release.yml, so every PR exercises it (release jobs run on tags only).
       - run: |
-          python -m pip install --quiet --require-hashes --only-binary :all: -r .github/requirements/release.txt
+          python -m pip install --quiet --force-reinstall --require-hashes --only-binary :all: -r .github/requirements/release.txt
       - run: go build -o bin/trackfw ./cmd/trackfw
       - run: scripts/smoke-integration-packages.sh
 
