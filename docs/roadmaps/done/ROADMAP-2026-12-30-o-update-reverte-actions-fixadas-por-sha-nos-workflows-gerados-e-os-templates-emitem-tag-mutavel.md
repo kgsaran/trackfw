@@ -1,5 +1,5 @@
 ---
-status: wip
+status: done
 date: 2026-12-30
 req: "docs/req/REQ-2026-12-30-o-update-reverte-actions-fixadas-por-sha-nos-workflows-gerados-e-os-templates-emitem-tag-mutavel.md"
 squad: "hades-tf, ares-tf, apolo-tf, hefesto-tf"
@@ -7,7 +7,7 @@ squad: "hades-tf, ares-tf, apolo-tf, hefesto-tf"
 
 # Roadmap: o update reverte actions fixadas por SHA nos workflows gerados, e os templates emitem tag mutável
 
-> Created: 2026-12-30 | Status: wip
+> Created: 2026-12-30 | Status: done
 
 ## Context
 <!-- Derived from REQ: REQ-2026-12-30-o-update-reverte-actions-fixadas-por-sha-nos-workflows-gerados-e-os-templates-emitem-tag-mutavel.md -->
@@ -16,9 +16,9 @@ Issue #720. Decisão: adendo de 2026-12-30 da ADR-2026-08-28 (D1–D4).
 REQ: docs/req/REQ-2026-12-30-o-update-reverte-actions-fixadas-por-sha-nos-workflows-gerados-e-os-templates-emitem-tag-mutavel.md
 
 ## Acceptance Criteria
-- [ ] AC1–AC11 da REQ atendidos, cada um com evidência medida
+- [x] AC1–AC11 da REQ atendidos, cada um com evidência medida
 - [x] Wave 0 auditada antes da Wave 1
-- [ ] `make quality` rc=0 com a máquina ociosa e CI verde
+- [x] `make quality` rc=0 com a máquina ociosa e CI verde
 
 ## Status Legend
 ⬜ Pending · 🔄 In progress · ✅ Done · ❌ Blocked
@@ -235,9 +235,11 @@ proibido, porque o `release.yml` já o usa; o teste lê a receita dele no Makefi
 > Dependencies: Wave 3.
 
 ### ML-4A — `make quality`, CI e nota de release
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** zeus-tf
 **Files affected:** `docs/roadmaps/`, `docs/req/`
 **Acceptance criteria:**
-- [ ] `make quality` rc=0 e CI verde
-- [ ] O PR leva `Closes #720` e avisa que o doctor acusa `scaffold-divergent` em quem ainda tem `@v7` até rodar `trackfw update`
+- [x] `make quality` rc=0 e CI verde
+- [x] O PR leva `Closes #720` e avisa que o doctor acusa `scaffold-divergent` em quem ainda tem `@v7` até rodar `trackfw update`
+
+**Fechamento (2026-12-31):** PR #725 mergeado (`be4087b5`), com 24 de 24 checks verdes. A issue #720 fechou pelo merge.

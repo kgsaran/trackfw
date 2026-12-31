@@ -1,14 +1,14 @@
 ---
-status: Open
+status: Done
 date: 2026-12-30
 author: "zeus-tf"
 adr: "docs/adr/ADR-2026-08-28-gate-de-ci-gerado-nasce-pinado-na-versao-que-o-gerou-e-o-install-sh-honra-trackfw-version.md"
-roadmap: "docs/roadmaps/wip/ROADMAP-2026-12-30-o-update-reverte-actions-fixadas-por-sha-nos-workflows-gerados-e-os-templates-emitem-tag-mutavel.md"
+roadmap: "docs/roadmaps/done/ROADMAP-2026-12-30-o-update-reverte-actions-fixadas-por-sha-nos-workflows-gerados-e-os-templates-emitem-tag-mutavel.md"
 ---
 
 # REQ: o update reverte actions fixadas por SHA nos workflows gerados, e os templates emitem tag mutável
 
-> Date: 2026-12-30 | Status: Open
+> Date: 2026-12-30 | Status: Done
 | Linear Issue: 
 | Jira Issue: 
 
@@ -48,7 +48,7 @@ Decisão: o adendo de 2026-12-30 da ADR-2026-08-28 (D1–D4).
 - [x] **AC7:** o `.github/workflows/trackfw-gate.yml` e o `.github/workflows/trackfw-validate.yml` deste repositório são
   byte a byte iguais aos templates de produtor, e o `trackfw doctor` com o binário da branch não acusa
   `scaffold-divergent` neles.
-- [ ] **AC8:** o `docs/cli-parity.md` documenta a forma do pin e como ele se atualiza. O `make quality` e o CI ficam
+- [x] **AC8:** o `docs/cli-parity.md` documenta a forma do pin e como ele se atualiza. O `make quality` e o CI ficam
   verdes, e o PR leva `Closes #720`.
 - [x] **AC9:** num projeto com `trackfw-gate.yml` e `trackfw-validate.yml`, o `trackfw update` leva os **dois** para a forma
   por SHA, e depois dele o `doctor` não acusa `scaffold-divergent`. Com só o `trackfw-validate.yml`, o `trackfw-gate.yml`
@@ -64,7 +64,8 @@ Decisão: o adendo de 2026-12-30 da ADR-2026-08-28 (D1–D4).
   - O Dependabot (`pip`) cobre o arquivo, e o job `package-smoke` do `quality.yml` instala por ele em todo PR.
 
 **Evidência (2026-12-31):** as auditorias do arquiteto no roadmap, ML por ML; barriers das Waves 0 a 3 aprovados; e `make quality`
-rc=0 no commit `802a9209`. O AC8 fica aberto até o CI do PR ficar verde.
+rc=0 no commit `802a9209`. AC8: 24 de 24 checks
+verdes no PR #725, mergeado em 2026-12-31.
 
 ## Negative scope
 
@@ -86,4 +87,4 @@ ADR: docs/adr/ADR-2026-08-28-gate-de-ci-gerado-nasce-pinado-na-versao-que-o-gero
 
 ## Linked Roadmap
 <!-- Reference the roadmap that implements this requirement -->
-Roadmap: docs/roadmaps/wip/ROADMAP-2026-12-30-o-update-reverte-actions-fixadas-por-sha-nos-workflows-gerados-e-os-templates-emitem-tag-mutavel.md
+Roadmap: docs/roadmaps/done/ROADMAP-2026-12-30-o-update-reverte-actions-fixadas-por-sha-nos-workflows-gerados-e-os-templates-emitem-tag-mutavel.md
