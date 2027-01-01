@@ -365,8 +365,11 @@ def self_test():
         ("fixada-pagina-2", "a fixada na segunda pagina e encontrada", second_page),
         ("dry-run", "--dry-run mostra a issue e nao cria", dry),
         ("nada-a-avisar", "sem versao nova sai 0 e nao cria", quiet),
-        ("api-500-releases", "erro na consulta de releases (ou pagina interrompida) reprova",
+        ("api-500-releases", "consulta de releases com rc diferente de 0 reprova",
          lambda: red([base, new], fail="releases")),
+        ("pagina-malformada", "segunda pagina malformada com rc=0 reprova sem criar a issue da primeira",
+         lambda: all(red(first + rest) for first in [json.dumps([[base, new]])[:-1]]
+                     for rest in (", {}]", ", ]", ', [{"tag_name":]'))),
         ("api-500-issues", "erro na consulta de issues reprova sem criar",
          lambda: red([base, new], fail="issues")),
         ("api-500-criar", "erro ao criar a issue reprova", lambda: red([base, new], fail="post")),

@@ -4,10 +4,12 @@ package generators
 // .tool-versions. Every goreleaser-action step reads that file, and a job of
 // quality.yml runs the release as a snapshot on every pull request.
 //
-// The action accepts any text after "goreleaser" (latest, nightly, a range) without
-// looking it up, so these checkers are the only barrier against it.
+// The action accepts any text after "goreleaser" without validating it (for latest,
+// nightly or a range it looks up the release list), so these checkers are the only
+// barrier against it.
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -30,7 +32,15 @@ const (
 	goreleaserDryRunArgs  = "release --snapshot --clean"
 	goreleaserSelfTestRun = "scripts/check-goreleaser-snapshot.sh --self-test"
 	goreleaserDistRun     = "scripts/check-goreleaser-snapshot.sh dist"
+	// How the action treats version-file was read in this major.
+	goreleaserActionMajor = "# v7."
+	updateNoticeWorkflow  = "goreleaser-update-notice.yml"
+	updateNoticeRun       = "python3 scripts/goreleaser-update-notice.py"
 )
+
+// Configuration files GoReleaser also reads. One of them beside .goreleaser.yaml could
+// replace it and leave these checkers reading a dead file.
+var otherGoReleaserConfigs = []string{".config/goreleaser.yaml", ".config/goreleaser.yml", ".goreleaser.yml", "goreleaser.yaml", "goreleaser.yml"}
 
 var (
 	exactGoReleaserLine = regexp.MustCompile(`^goreleaser [0-9]+\.[0-9]+\.[0-9]+$`)
@@ -139,9 +149,12 @@ func runsGoReleaser(words []string) bool {
 // version, workdir, distribution and install-only all change what runs.
 func checkGoReleaserStep(file string, step *yaml.Node) (violations []string) {
 	where := fmt.Sprintf("%s:%d", file, step.Line)
+	if uses := onlyValue(step, "uses"); uses == nil || !strings.HasPrefix(uses.LineComment, goreleaserActionMajor) {
+		violations = append(violations, fmt.Sprintf("%s: the action comment must start with %q: for another major, reread how the action treats version-file, then change goreleaserActionMajor in this test", where, goreleaserActionMajor))
+	}
 	with := onlyValue(step, "with")
 	if with == nil || with.Kind != yaml.MappingNode {
-		return []string{where + ": the action step has no single with: mapping"}
+		return append(violations, where+": the action step has no single with: mapping")
 	}
 	inputs := map[string]string{}
 	for i := 0; i+1 < len(with.Content); i += 2 {
@@ -166,6 +179,23 @@ func checkGoReleaserStep(file string, step *yaml.Node) (violations []string) {
 	}
 	if !slices.Contains(allowed, inputs["args"]) {
 		violations = append(violations, fmt.Sprintf("%s: args %q is not one of %q", where, inputs["args"], allowed))
+	}
+	return violations
+}
+
+// onlyInputs rejects any key of with: outside allowed, and a key written twice. Input
+// names are case-insensitive on GitHub.
+func onlyInputs(with *yaml.Node, allowed ...string) (violations []string) {
+	if with == nil || with.Kind != yaml.MappingNode {
+		return nil
+	}
+	seen := map[string]bool{}
+	for i := 0; i+1 < len(with.Content); i += 2 {
+		key := strings.ToLower(resolveAlias(with.Content[i]).Value)
+		if !slices.Contains(allowed, key) || seen[key] {
+			violations = append(violations, fmt.Sprintf("input %q is not allowed", key))
+		}
+		seen[key] = true
 	}
 	return violations
 }
@@ -205,10 +235,18 @@ func checkSnapshotJob(root, job *yaml.Node) (violations []string) {
 			if scalarValue(with, "fetch-depth") != "0" || scalarValue(with, "persist-credentials") != "false" {
 				fail("line %d: checkout needs fetch-depth: 0 and persist-credentials: false", step.Line)
 			}
+			// ref: or repository: would snapshot something other than the pull request.
+			for _, v := range onlyInputs(with, "fetch-depth", "persist-credentials") {
+				fail("line %d: checkout: %s", step.Line, v)
+			}
 			seen = append(seen, "checkout")
 		case usesAction(step, "actions/setup-go"):
 			if scalarValue(with, "go-version-file") != "go.mod" {
 				fail("line %d: setup-go needs go-version-file: go.mod", step.Line)
+			}
+			// go-version wins over go-version-file.
+			for _, v := range onlyInputs(with, "go-version-file", "cache") {
+				fail("line %d: setup-go: %s", step.Line, v)
 			}
 			seen = append(seen, "setup-go")
 		case usesAction(step, goreleaserAction):
@@ -234,7 +272,8 @@ func checkSnapshotJob(root, job *yaml.Node) (violations []string) {
 }
 
 // checkParityCoupling requires the parity job, the only required check involved, to
-// depend on the snapshot job and to pass its name to check-needs-success.sh.
+// always run, to depend on the snapshot job and to pass its name to
+// check-needs-success.sh. A skipped job counts as success on a required check.
 func checkParityCoupling(parity *yaml.Node) (violations []string) {
 	fail := func(msg string) { violations = append(violations, "quality.yml: parity: "+msg) }
 	needs := onlyValue(parity, "needs")
@@ -244,6 +283,9 @@ func checkParityCoupling(parity *yaml.Node) (violations []string) {
 	}
 	if !listed {
 		fail(goreleaserSnapshotJob + " is not in needs")
+	}
+	if v := scalarValue(parity, "if"); v != "always()" && v != "${{ always() }}" {
+		fail("if: must be always()")
 	}
 	if len(mappingValues(parity, "continue-on-error")) > 0 {
 		fail("continue-on-error: is not allowed")
@@ -265,8 +307,48 @@ func checkParityCoupling(parity *yaml.Node) (violations []string) {
 	return violations
 }
 
+// checkUpdateNotice requires the notice workflow to be scheduled and to run the script
+// with no flag: --dry-run or --self-test would stay green and never open an issue.
+func checkUpdateNotice(root *yaml.Node) (violations []string) {
+	fail := func(format string, args ...any) {
+		violations = append(violations, updateNoticeWorkflow+": "+fmt.Sprintf(format, args...))
+	}
+	if len(sequence(onlyValue(onlyValue(root, "on"), "schedule"))) == 0 {
+		fail("on: has no schedule")
+	}
+	runs := 0
+	jobs := onlyValue(root, "jobs")
+	for i := 1; jobs != nil && i < len(jobs.Content); i += 2 {
+		for _, step := range sequence(onlyValue(resolveAlias(jobs.Content[i]), "steps")) {
+			run := strings.TrimSpace(scalarValue(step, "run"))
+			if !strings.Contains(run, "goreleaser-update-notice") {
+				continue
+			}
+			runs++
+			if run != updateNoticeRun {
+				fail("line %d: run: must be exactly %q", step.Line, updateNoticeRun)
+			}
+		}
+	}
+	if runs == 0 {
+		fail("no step runs %q", updateNoticeRun)
+	}
+	return violations
+}
+
+// checkOtherConfigs rejects a second GoReleaser configuration file.
+func checkOtherConfigs(repo fs.FS) (violations []string) {
+	for _, name := range otherGoReleaserConfigs {
+		if _, err := fs.Stat(repo, name); !errors.Is(err, fs.ErrNotExist) {
+			violations = append(violations, name+": only .goreleaser.yaml may configure GoReleaser")
+		}
+	}
+	return violations
+}
+
 // checkGoReleaserWorkflows checks a set of workflows (file name -> content). Measuring
-// nothing is a violation: release.yml and quality.yml must both use the action.
+// nothing is a violation: release.yml and quality.yml must both use the action, and
+// the notice workflow must be there.
 func checkGoReleaserWorkflows(files map[string]string) (violations []string) {
 	names := make([]string, 0, len(files))
 	for n := range files {
@@ -275,7 +357,7 @@ func checkGoReleaserWorkflows(files map[string]string) (violations []string) {
 	sort.Strings(names)
 
 	used := map[string]int{}
-	var snapshot, parity bool
+	var snapshot, parity, notice bool
 	for _, name := range names {
 		var doc yaml.Node
 		if err := yaml.Unmarshal([]byte(strings.ReplaceAll(files[name], "\r\n", "\n")), &doc); err != nil {
@@ -286,6 +368,10 @@ func checkGoReleaserWorkflows(files map[string]string) (violations []string) {
 			continue
 		}
 		root := doc.Content[0]
+		if name == updateNoticeWorkflow {
+			notice = true
+			violations = append(violations, checkUpdateNotice(root)...)
+		}
 		jobs := onlyValue(root, "jobs")
 		if jobs == nil || jobs.Kind != yaml.MappingNode {
 			continue
@@ -331,6 +417,9 @@ func checkGoReleaserWorkflows(files map[string]string) (violations []string) {
 	}
 	if !parity {
 		violations = append(violations, "quality.yml: job parity not found")
+	}
+	if !notice {
+		violations = append(violations, updateNoticeWorkflow+" not found")
 	}
 	return violations
 }
@@ -410,6 +499,35 @@ func TestGoReleaserPin_RepositoryIsPinned(t *testing.T) {
 	for _, v := range checkExtraFiles(readRepoText(t, ".goreleaser.yaml"), os.DirFS(repoRootDir)) {
 		t.Error(".goreleaser.yaml: " + v)
 	}
+	for _, v := range checkOtherConfigs(os.DirFS(repoRootDir)) {
+		t.Error(v)
+	}
+}
+
+func TestGoReleaserPin_OnlyOneConfigFile(t *testing.T) {
+	t.Run("the only file", func(t *testing.T) {
+		wantViolation(t, checkOtherConfigs(fstest.MapFS{".goreleaser.yaml": {}}), "")
+	})
+	for _, name := range otherGoReleaserConfigs {
+		t.Run(name, func(t *testing.T) {
+			wantViolation(t, checkOtherConfigs(fstest.MapFS{".goreleaser.yaml": {}, name: {}}), name+": only")
+		})
+	}
+}
+
+// editJob applies edit to the text of one job: from its id line to the next job id.
+func editJob(t *testing.T, content, job string, edit func(string) string) string {
+	t.Helper()
+	start := strings.Index(content, "\n  "+job+":\n")
+	if start < 0 {
+		t.Fatalf("job %s not found", job)
+	}
+	body := start + len(job) + 5
+	end := len(content)
+	if next := regexp.MustCompile(`(?m)^  [A-Za-z0-9_-]+:$`).FindStringIndex(content[body:]); next != nil {
+		end = body + next[0]
+	}
+	return content[:start] + edit(content[start:end]) + content[end:]
 }
 
 func TestGoReleaserPin_ToolVersionsForms(t *testing.T) {
@@ -444,21 +562,32 @@ func TestGoReleaserPin_ToolVersionsForms(t *testing.T) {
 // fixture that stopped resembling them.
 func TestGoReleaserPin_WorkflowMutations(t *testing.T) {
 	const (
-		rel, qua  = "release.yml", "quality.yml"
-		pinned    = "version-file: .tool-versions\n          args: release --clean"
-		dryRun    = "args: " + goreleaserDryRunArgs
-		jobHead   = "  goreleaser-snapshot:\n    runs-on: ubuntu-latest\n"
-		distStep  = "      - run: " + goreleaserDistRun + "\n"
-		needsLine = "needs: [parity-falsify-shard, parity-other-gates, check-required-checks, goreleaser-snapshot]"
-		checkLine = "check-needs-success.sh parity-falsify-shard parity-other-gates check-required-checks goreleaser-snapshot"
-		upload    = "      - name: Upload goreleaser artifacts\n"
+		rel, qua, upd = "release.yml", "quality.yml", updateNoticeWorkflow
+		snap          = goreleaserSnapshotJob
+		pinned        = "version-file: .tool-versions\n          args: release --clean"
+		dryRun        = "args: " + goreleaserDryRunArgs
+		jobHead       = "  goreleaser-snapshot:\n"
+		distStep      = "      - run: " + goreleaserDistRun + "\n"
+		action        = "      - uses: goreleaser/goreleaser-action"
+		checkout      = "persist-credentials: false\n"
+		goMod         = "go-version-file: go.mod\n"
+		// Regular expressions, matched inside the parity job only.
+		parityIf    = `(?m)^    if: .*always\(\).*\n`
+		needsTerm   = `(?m)^(    needs: .*?)goreleaser-snapshot`
+		checkedTerm = `(?m)^( +run: scripts/check-needs-success\.sh .*?)goreleaser-snapshot`
+		checkedLine = `(?m)^( +run: scripts/check-needs-success\.sh .*)$`
+		// Regular expressions, so that a SHA or cron bump does not break the case.
+		actionMajor   = `(goreleaser-action@[0-9a-f]+ # )v7\.`
+		actionComment = `(goreleaser-action@[0-9a-f]+) # v7\.[0-9.]+`
+		schedule      = `(?m)^  schedule:\n(    - cron: .*\n)+`
 	)
-	addStep := func(step string) [2]string { return [2]string{upload, step + upload} }
-	cases := []struct {
+	addStep := func(step string) [2]string { return [2]string{action, step + action} }
+	type mutation struct {
 		name, file string
 		edit       [2]string // first occurrence of edit[0] becomes edit[1]
 		want       string
-	}{
+	}
+	cases := []mutation{
 		{"unchanged", rel, [2]string{}, ""},
 		{"CRLF checkout", rel, [2]string{"\n", "\r\n"}, ""},
 		{"comment naming goreleaser", rel, addStep("      - run: |\n          # goreleaser release\n          echo goreleaser-dist \"$goreleaser_os\"\n          echo \"goreleaser may have failed\"\n"), ""},
@@ -483,10 +612,6 @@ func TestGoReleaserPin_WorkflowMutations(t *testing.T) {
 
 		{"args check", qua, [2]string{dryRun, "args: check"}, "is not one of"},
 		{"no version-file on the PR", qua, [2]string{"version-file: .tool-versions", "version: latest"}, "version-file must be"},
-		{"job continue-on-error", qua, [2]string{jobHead, jobHead + "    continue-on-error: true\n"}, "continue-on-error: is not allowed"},
-		{"job if", qua, [2]string{jobHead, jobHead + "    if: false\n"}, "if: is not allowed"},
-		{"job permissions", qua, [2]string{jobHead, jobHead + "    permissions: write-all\n"}, "permissions: is not allowed"},
-		{"job secret", qua, [2]string{jobHead, jobHead + "    env:\n      T: ${{ secrets.X }}\n"}, "must not reference secrets"},
 		{"step if", qua, [2]string{distStep, distStep + "        if: false\n"}, "on a step is not allowed"},
 		{"step shell", qua, [2]string{distStep, distStep + "        shell: echo {0}\n"}, `key "shell" is not allowed`},
 		{"script failure swallowed", qua, [2]string{distStep, "      - run: " + goreleaserDistRun + " || true\n"}, "steps must be"},
@@ -497,9 +622,32 @@ func TestGoReleaserPin_WorkflowMutations(t *testing.T) {
 		{"other action before the check", qua, [2]string{distStep, "      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2\n" + distStep}, "step not allowed"},
 		{"second checkout", qua, [2]string{distStep, "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1\n        with:\n          fetch-depth: 0\n          persist-credentials: false\n" + distStep}, "steps must be"},
 		{"job renamed", qua, [2]string{"  goreleaser-snapshot:\n", "  other:\n"}, "job goreleaser-snapshot not found"},
-		{"out of needs", qua, [2]string{needsLine, "needs: [parity-falsify-shard, parity-other-gates, check-required-checks]"}, "is not in needs"},
-		{"out of the needs check", qua, [2]string{checkLine, strings.TrimSuffix(checkLine, " goreleaser-snapshot")}, "no check-needs-success.sh step names"},
-		{"needs check swallowed", qua, [2]string{checkLine, checkLine + " || true"}, "no check-needs-success.sh step names"},
+
+		{"notice left in dry-run", upd, [2]string{updateNoticeRun, updateNoticeRun + " --dry-run"}, "run: must be exactly"},
+		{"notice step gone", upd, [2]string{"run: " + updateNoticeRun, "run: true"}, "no step runs"},
+	}
+	// Cases confined to one job, so that the same text elsewhere is never the one edited.
+	inJob := []struct {
+		mutation
+		job   string
+		regex bool
+	}{
+		{mutation{"action major bumped on release", rel, [2]string{actionMajor, "${1}v8."}, "reread how the action treats version-file"}, "release", true},
+		{mutation{"action comment removed on the PR", qua, [2]string{actionComment, "${1}"}, "reread how the action treats version-file"}, snap, true},
+		{mutation{"parity without if", qua, [2]string{parityIf, ""}, "if: must be always()"}, "parity", true},
+		{mutation{"parity only on push", qua, [2]string{parityIf, "    if: github.event_name == 'push'\n"}, "if: must be always()"}, "parity", true},
+		{mutation{"parity if as expression", qua, [2]string{parityIf, "    if: $${{ always() }} # expression\n"}, ""}, "parity", true},
+		{mutation{"out of needs", qua, [2]string{needsTerm, "${1}other-job"}, "is not in needs"}, "parity", true},
+		{mutation{"out of the needs check", qua, [2]string{checkedTerm, "${1}other-job"}, "no check-needs-success.sh step names"}, "parity", true},
+		{mutation{"needs check swallowed", qua, [2]string{checkedLine, "${1} || true"}, "no check-needs-success.sh step names"}, "parity", true},
+		{mutation{"checkout ref", qua, [2]string{checkout, checkout + "          ref: main\n"}, `input "ref" is not allowed`}, snap, false},
+		{mutation{"checkout ref in another case", qua, [2]string{checkout, checkout + "          Ref: ${{ github.base_ref }}\n"}, `input "ref" is not allowed`}, snap, false},
+		{mutation{"checkout repository", qua, [2]string{checkout, checkout + "          repository: other/repo\n"}, `input "repository" is not allowed`}, snap, false},
+		{mutation{"setup-go go-version", qua, [2]string{goMod, goMod + "          go-version: '1.20'\n"}, `input "go-version" is not allowed`}, snap, false},
+		{mutation{"job continue-on-error", qua, [2]string{jobHead, jobHead + "    continue-on-error: true\n"}, "continue-on-error: is not allowed"}, snap, false},
+		{mutation{"job if", qua, [2]string{jobHead, jobHead + "    if: false\n"}, "if: is not allowed"}, snap, false},
+		{mutation{"job permissions", qua, [2]string{jobHead, jobHead + "    permissions: write-all\n"}, "permissions: is not allowed"}, snap, false},
+		{mutation{"job secret", qua, [2]string{jobHead, jobHead + "    env:\n      T: ${{ secrets.X }}\n"}, "must not reference secrets"}, snap, false},
 	}
 	original, err := loadWorkflows(repoWorkflowsDir)
 	if err != nil {
@@ -508,23 +656,41 @@ func TestGoReleaserPin_WorkflowMutations(t *testing.T) {
 	for name, content := range original {
 		original[name] = strings.ReplaceAll(content, "\r\n", "\n")
 	}
-	for _, c := range cases {
+	run := func(c mutation, apply func(*testing.T, string) string) {
 		t.Run(c.name, func(t *testing.T) {
 			files := map[string]string{}
 			for name, content := range original {
 				files[name] = content
 			}
 			if c.edit[0] != "" {
-				edited := strings.Replace(files[c.file], c.edit[0], c.edit[1], 1)
-				if c.name == "CRLF checkout" {
-					edited = strings.ReplaceAll(files[c.file], "\n", "\r\n")
-				}
+				edited := apply(t, files[c.file])
 				if edited == files[c.file] {
 					t.Fatalf("the edit changed nothing in %s: %q not found", c.file, c.edit[0])
 				}
 				files[c.file] = edited
 			}
 			wantViolation(t, checkGoReleaserWorkflows(files), c.want)
+		})
+	}
+	run(mutation{"scheduled no more", upd, [2]string{schedule, ""}, "has no schedule"}, func(_ *testing.T, content string) string {
+		return regexp.MustCompile(schedule).ReplaceAllString(content, "")
+	})
+	for _, c := range cases {
+		run(c, func(_ *testing.T, content string) string {
+			if c.name == "CRLF checkout" {
+				return strings.ReplaceAll(content, "\n", "\r\n")
+			}
+			return strings.Replace(content, c.edit[0], c.edit[1], 1)
+		})
+	}
+	for _, c := range inJob {
+		run(c.mutation, func(t *testing.T, content string) string {
+			return editJob(t, content, c.job, func(block string) string {
+				if c.regex {
+					return regexp.MustCompile(c.edit[0]).ReplaceAllString(block, c.edit[1])
+				}
+				return strings.Replace(block, c.edit[0], c.edit[1], 1)
+			})
 		})
 	}
 	t.Run("no workflow", func(t *testing.T) {

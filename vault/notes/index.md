@@ -4,6 +4,7 @@
 
 ## Índice
 - [linha-do-parser-yaml-nao-e-a-linha-do-split-2026-12-30](linha-do-parser-yaml-nao-e-a-linha-do-split-2026-12-30.md) — verificador que acha o nó pelo parser YAML e lê o texto por número de linha fica verde com U+2028, U+0085, CR isolado ou UTF-16; e alias usado como CHAVE esconde o campo (`Node.Value` é o nome da âncora); #720
+- [goreleaser-action-version-file-e-gh-paginate-2027-01-01](goreleaser-action-version-file-e-gh-paginate-2027-01-01.md) — BOM no `.tool-versions` faz a action usar `latest` e engana verificador em Go; release simulado passa sem `extra_files`; `gh api --paginate` sai rc=0 com página malformada; #724
 - [pip-require-hashes-nao-confere-pacote-ja-instalado-2026-12-31](pip-require-hashes-nao-confere-pacote-ja-instalado-2026-12-31.md) — `--require-hashes` com hash errado sai rc=0 se o pacote já está instalado; use `--force-reinstall`
 - [bootstrap-repo-novo-achados-wave0-2026-11-26](bootstrap-repo-novo-achados-wave0-2026-11-26.md) — 🔴 **D1 quatro estados (is-inside-work-tree "false"/rc=0 e dubious-ownership/rc=128 criam nested repo); D2 rev-list sem HEAD; D3 get-url --push --all (partial publish M-X10); anchor flip via fresh init sem re-init; D4 ship.go:417 caminho próprio; branch.go D2 antes line 215; gh repo create --push não interceptado** (REQ-2026-11-26 Wave 0)
 - [git-insteadof-reescreve-de-novo-no-ls-remote-2026-11-26](git-insteadof-reescreve-de-novo-no-ls-remote-2026-11-26.md) — `get-url --push` já reescreve; `ls-remote <url>` reescreve de novo; consulta e push divergem

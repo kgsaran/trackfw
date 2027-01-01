@@ -8691,7 +8691,7 @@ montados em tempo de execução ficam fora.
 
 #### GoReleaser do release em versão exata (#724, ADR-2027-01-01)
 
-<!-- trackfw-contract: gate=internal/generators/goreleaser_pin_test.go,scripts/check-goreleaser-snapshot.sh,scripts/goreleaser-update-notice.py partial=o release simulado nao publica nem envia os extra_files; o agendamento, as permissoes e a execucao real do workflow do aviso nao tem gate -->
+<!-- trackfw-contract: gate=internal/generators/goreleaser_pin_test.go,scripts/check-goreleaser-snapshot.sh,scripts/goreleaser-update-notice.py partial=o release simulado nao publica nem envia os extra_files; o horario do cron, as permissoes, o if: e a execucao real do workflow do aviso nao tem gate -->
 
 O `.tool-versions` na raiz fixa a versão exata do GoReleaser (`goreleaser X.Y.Z`). O `release.yml`
 e o job `goreleaser-snapshot` do `quality.yml` a leem por `version-file`.
@@ -8702,6 +8702,9 @@ e o job `goreleaser-snapshot` do `quality.yml` a leem por `version-file`.
 2. Abrir um PR que altere só o `.tool-versions`.
 3. O PR precisa ficar verde: o job `goreleaser-snapshot` roda o release simulado com a versão nova e
    confere os pacotes.
+
+Uma major nova da `goreleaser-action` reprova o teste Go: antes de trocar o número nele, releia como a
+action trata `version-file`.
 
 **O que o release simulado não exercita:** a publicação (release no GitHub, fórmula no tap do
 Homebrew e o token dele) e os `extra_files`. O simulado sai com sucesso mesmo sem eles; a existência
@@ -8714,7 +8717,8 @@ Há uma issue por versão: o marcador `<!-- goreleaser-update: vX.Y.Z -->` só c
 `github-actions[bot]`, abertas ou fechadas. Erro de consulta, lista vazia, resposta inesperada ou
 versão fixada ausente da lista deixam o workflow vermelho. Para ver o que seria aberto, sem criar:
 `python3 scripts/goreleaser-update-notice.py --dry-run`. O GitHub desliga workflows agendados de
-repositório público depois de 60 dias sem atividade.
+repositório público depois de 60 dias sem atividade. O job do aviso só roda em `kgsaran/trackfw`:
+renomear ou transferir o repositório exige editar o `if:`, senão ele é pulado sem erro.
 
 #### Assimetria residual — `init` do Python sem `--ci`/`--hooks` (fora de escopo)
 

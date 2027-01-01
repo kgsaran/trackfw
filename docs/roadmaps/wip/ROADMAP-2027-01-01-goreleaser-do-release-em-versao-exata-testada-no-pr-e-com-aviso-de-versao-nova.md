@@ -98,7 +98,7 @@ test -s docs/seguranca/2027-01-01-redteam-goreleaser-fixado.md
 **Auditoria do arquiteto (2027-01-01):** aceito. Nenhum bloqueante. Os achados 1 a 4, 6 e 7 e dois resíduos baratos vão para o ML-2B.
 
 ### ML-2B — Corretivo do red team
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** ares-tf
 **Dependencies:** ML-2A.
 **Files affected:** `internal/generators/goreleaser_pin_test.go`, `scripts/goreleaser-update-notice.py`, `docs/cli-parity.md`
@@ -107,8 +107,8 @@ positivos nas mutações), 6 e 7 (textos). Dos resíduos: um segundo arquivo de 
 workflow do aviso.
 **Fora, com motivo:** achado 5, porque uma edição normal não produz esses casos.
 **Acceptance criteria:**
-- [ ] Cada sabotagem do escopo vira caso que reprova
-- [ ] As três mudanças legítimas do achado 4 passam
+- [x] Cada sabotagem do escopo vira caso que reprova
+- [x] As três mudanças legítimas do achado 4 passam
 **Wave gates:**
 ```bash
 go test ./internal/generators/ ./internal/pathguard/ -count=1
@@ -116,11 +116,14 @@ python3 scripts/goreleaser-update-notice.py --self-test
 bash scripts/check-parity-contract-coverage.sh
 ```
 
+**Auditoria do arquiteto (2027-01-01):** aprovado. Em cópia da árvore, oito sabotagens reprovam com a mensagem esperada, e o controle
+e quatro mudanças legítimas passam. Autoteste do aviso: 28/28.
+
 ## Wave 3 — Fechamento
 > Dependencies: Wave 2.
 
 ### ML-3A — `make quality`, CI e PR
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Agente:** zeus-tf
 **Files affected:** `docs/roadmaps/`, `docs/req/`
 **Acceptance criteria:**
