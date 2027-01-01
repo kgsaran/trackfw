@@ -29,7 +29,7 @@ REQ: docs/req/REQ-2027-01-01-goreleaser-do-release-em-versao-exata-testada-no-pr
 ### ML-0A — Threat model do GoReleaser fixado e do aviso
 **Status:** ✅ Done
 **Agente:** hades-tf
-**Files affected:** `docs/seguranca/2027-01-01-wave0-goreleaser-fixado.md`
+**Files affected:** `docs/seguranca/2027-01-01-wave0-goreleaser-fixado.md`, `docs/adr/ADR-2026-08-28-gate-de-ci-gerado-nasce-pinado-na-versao-que-o-gerou-e-o-install-sh-honra-trackfw-version.md` (resíduo atualizado pelo arquiteto)
 **Actions:** enumeração fechada dos sítios, ameaças medidas, alvos de falsificação nos dois sentidos, resíduo declarado e contrato
 para a Wave 1.
 **Acceptance criteria:**
