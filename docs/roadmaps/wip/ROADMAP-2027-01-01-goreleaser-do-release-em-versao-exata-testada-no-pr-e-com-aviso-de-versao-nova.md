@@ -59,12 +59,12 @@ trocar só o `.tool-versions` para 2.20.7. O script aprova o `dist` real da v2.2
 Linux. O job no GitHub, com o binário Linux executado, só é medido no CI do PR.
 
 ### ML-1B — Aviso de versão nova
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** ares-tf
 **Dependencies:** ML-1A.
 **Files affected:** `.github/workflows/goreleaser-update-notice.yml`, `scripts/goreleaser-update-notice.py`, `Makefile`, `docs/cli-parity.md`
 **Acceptance criteria:**
-- [ ] AC4 (menos a execução real, que é o AC7), AC5 e a documentação do AC6
+- [x] AC4 (menos a execução real, que é o AC7), AC5 e a documentação do AC6
 **Wave gates:**
 ```bash
 test -s .tool-versions
@@ -78,11 +78,14 @@ bash scripts/check-output-encoding-declared.sh
 bash scripts/check-orphan-gates.sh
 ```
 
+**Auditoria do arquiteto (2027-01-01):** aprovado. Código lido na íntegra; autoteste 27/27 com Python 3.12; a consulta real com
+`--dry-run` anuncia a v2.20.7. A execução no GitHub é o AC7.
+
 ## Wave 2 — Red team
 > Dependencies: Wave 1.
 
 ### ML-2A — Red team
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Agente:** hades-tf
 **Files affected:** `docs/seguranca/2027-01-01-redteam-goreleaser-fixado.md`
 **Acceptance criteria:**

@@ -241,6 +241,10 @@ parity-rest: build
 	bash scripts/check-mktemp-cleanup.sh
 	# REQ-2026-11-12: self-test verifies the allowlist covers all 27 arms
 	scripts/check-needs-success.sh --self-test
+	# ML-1B (REQ-2027-01-01, #724): autotestes sem rede do aviso de versao nova do
+	# GoReleaser e da conferencia do release simulado.
+	python3 scripts/goreleaser-update-notice.py --self-test
+	scripts/check-goreleaser-snapshot.sh --self-test
 
 parity-falsify: build
 	GO_BIN=$(BUILD_DIR)/$(BINARY) scripts/run-gates-falsify-parallel.sh

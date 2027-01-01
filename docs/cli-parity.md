@@ -8689,6 +8689,33 @@ exata. No `release.yml` são reprovados `uses: ./` e qualquer `make` que não se
 install`, `curl | sh`), os hooks do `.goreleaser.yaml`, módulos Python importados e nomes de comando
 montados em tempo de execução ficam fora.
 
+#### GoReleaser do release em versão exata (#724, ADR-2027-01-01)
+
+<!-- trackfw-contract: gate=internal/generators/goreleaser_pin_test.go,scripts/check-goreleaser-snapshot.sh,scripts/goreleaser-update-notice.py partial=o release simulado nao publica nem envia os extra_files; o agendamento, as permissoes e a execucao real do workflow do aviso nao tem gate -->
+
+O `.tool-versions` na raiz fixa a versão exata do GoReleaser (`goreleaser X.Y.Z`). O `release.yml`
+e o job `goreleaser-snapshot` do `quality.yml` a leem por `version-file`.
+
+**Como subir a versão:**
+
+1. Conferir que a release `vX.Y.Z` existe em `goreleaser/goreleaser` e ler as notas.
+2. Abrir um PR que altere só o `.tool-versions`.
+3. O PR precisa ficar verde: o job `goreleaser-snapshot` roda o release simulado com a versão nova e
+   confere os pacotes.
+
+**O que o release simulado não exercita:** a publicação (release no GitHub, fórmula no tap do
+Homebrew e o token dele) e os `extra_files`. O simulado sai com sucesso mesmo sem eles; a existência
+dos arquivos é conferida pelo teste Go `internal/generators/goreleaser_pin_test.go`.
+
+**Aviso de versão nova:** `.github/workflows/goreleaser-update-notice.yml` roda toda semana, ou à
+mão, e executa `scripts/goreleaser-update-notice.py`. Ele abre uma issue com o label `dependencies`
+quando há versão estável (sem pré-release nem nightly) mais nova, publicada há pelo menos 7 dias.
+Há uma issue por versão: o marcador `<!-- goreleaser-update: vX.Y.Z -->` só conta em issues do
+`github-actions[bot]`, abertas ou fechadas. Erro de consulta, lista vazia, resposta inesperada ou
+versão fixada ausente da lista deixam o workflow vermelho. Para ver o que seria aberto, sem criar:
+`python3 scripts/goreleaser-update-notice.py --dry-run`. O GitHub desliga workflows agendados de
+repositório público depois de 60 dias sem atividade.
+
 #### Assimetria residual — `init` do Python sem `--ci`/`--hooks` (fora de escopo)
 
 <!-- trackfw-contract: gap reason=o `init` do CLI Python continua sem as flags `--ci`/`--hooks`, e o alvo `git-hooks` continua não declarado no `update` do Python — o Python agora GERENCIA o workflow de um projeto cujo trackfw.yaml já declara `ci:` (esta REQ), mas ESCOLHER o CI/hooks na criação (`init`) continua fora de escopo. Fechamento rastreado em REQ-2026-08-28-cli-python-nao-oferece-superficie-de-ci-e-git-hooks-no-init-e-nao-declara-git-hooks-como-alvo-do-update.md, que declara dependência desta REQ. -->
