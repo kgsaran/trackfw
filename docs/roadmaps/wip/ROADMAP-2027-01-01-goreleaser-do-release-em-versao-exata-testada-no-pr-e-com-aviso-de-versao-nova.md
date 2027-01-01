@@ -48,14 +48,18 @@ não no script.
 > Dependencies: Wave 0 auditada. É sequencial: o `Makefile` e o `docs/cli-parity.md` do ML-1B citam o script e o teste do ML-1A.
 
 ### ML-1A — Versão exata, release simulado no PR e gate
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** ares-tf
 **Files affected:** `.tool-versions`, `.github/workflows/release.yml`, `.github/workflows/quality.yml`, `scripts/check-goreleaser-snapshot.sh`, `internal/generators/goreleaser_pin_test.go`
 **Acceptance criteria:**
-- [ ] AC1, AC2 e AC3 da REQ, com a frase de reconciliação por teste novo
+- [x] AC1, AC2 e AC3 da REQ, com a frase de reconciliação por teste novo
+
+**Auditoria do arquiteto (2027-01-01):** aprovado. Seis mutações em cópia da árvore reprovam, e três casos válidos passam, entre eles
+trocar só o `.tool-versions` para 2.20.7. O script aprova o `dist` real da v2.20.6 com `--no-exec`, e sem a flag reprova fora de
+Linux. O job no GitHub, com o binário Linux executado, só é medido no CI do PR.
 
 ### ML-1B — Aviso de versão nova
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Agente:** ares-tf
 **Dependencies:** ML-1A.
 **Files affected:** `.github/workflows/goreleaser-update-notice.yml`, `scripts/goreleaser-update-notice.py`, `Makefile`, `docs/cli-parity.md`
