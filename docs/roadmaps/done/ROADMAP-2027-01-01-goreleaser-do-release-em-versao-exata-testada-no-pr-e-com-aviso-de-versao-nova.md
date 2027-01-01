@@ -1,5 +1,5 @@
 ---
-status: wip
+status: done
 date: 2027-01-01
 req: "docs/req/REQ-2027-01-01-goreleaser-do-release-em-versao-exata-testada-no-pr-e-com-aviso-de-versao-nova.md"
 squad: "hades-tf, ares-tf"
@@ -7,7 +7,7 @@ squad: "hades-tf, ares-tf"
 
 # Roadmap: GoReleaser do release em versão exata, testada no PR e com aviso de versão nova
 
-> Created: 2027-01-01 | Status: wip
+> Created: 2027-01-01 | Status: done
 
 ## Context
 <!-- Derived from REQ: REQ-2027-01-01-goreleaser-do-release-em-versao-exata-testada-no-pr-e-com-aviso-de-versao-nova.md -->
@@ -16,9 +16,9 @@ Issue #724. Decisão: `docs/adr/ADR-2027-01-01-goreleaser-do-release-em-versao-e
 REQ: docs/req/REQ-2027-01-01-goreleaser-do-release-em-versao-exata-testada-no-pr-e-com-aviso-de-versao-nova.md
 
 ## Acceptance Criteria
-- [ ] AC1–AC6 da REQ atendidos, cada um com evidência medida
+- [x] AC1–AC6 da REQ atendidos, cada um com evidência medida
 - [x] Wave 0 auditada antes da Wave 1
-- [ ] AC7 medido depois do merge
+- [x] AC7 medido depois do merge
 
 ## Status Legend
 ⬜ Pending · 🔄 In progress · ✅ Done · ❌ Blocked
@@ -120,11 +120,11 @@ e quatro mudanças legítimas passam. Autoteste do aviso: 28/28.
 > Dependencies: Wave 2.
 
 ### ML-3A — `make quality`, CI e PR
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** zeus-tf
 **Files affected:** `docs/roadmaps/`, `docs/req/`
 **Acceptance criteria:**
-- [ ] `make quality` rc=0 e CI verde
+- [x] `make quality` rc=0 e CI verde
 - [x] O PR leva `Closes #724` (PR #729)
 
 ### ML-3B — Corretivo: checksum antes da extração
@@ -137,3 +137,6 @@ extraía antes de conferir o checksum, e no Linux o pacote adulterado era reprov
 **Acceptance criteria:**
 - [x] `--self-test` rc=0 no macOS e num container Linux (GNU tar)
 - [x] A versão anterior do script reprova no mesmo container, só no caso "package tampered"
+
+**Fechamento (2027-01-01):** PR #729 mergeado (`aeaeb30c`), com 25 de 25 checks verdes. A issue #724 fechou pelo merge.
+AC7: a execução 53189680403 abriu a #730 e a 53189738915 não abriu outra.
