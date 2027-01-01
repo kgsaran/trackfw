@@ -125,4 +125,15 @@ e quatro mudanças legítimas passam. Autoteste do aviso: 28/28.
 **Files affected:** `docs/roadmaps/`, `docs/req/`
 **Acceptance criteria:**
 - [ ] `make quality` rc=0 e CI verde
-- [ ] O PR leva `Closes #724`
+- [x] O PR leva `Closes #724` (PR #729)
+
+### ML-3B — Corretivo: checksum antes da extração
+**Status:** 🔄 In progress
+**Agente:** ares-tf
+**Files affected:** `scripts/check-goreleaser-snapshot.sh`
+**Causa:** medida no CI do PR #729. O GNU tar recusa o pacote com bytes a mais no fim; o tar do macOS aceita. O script
+extraía antes de conferir o checksum, e no Linux o pacote adulterado era reprovado com o motivo errado.
+**Ação:** conferir presença e listagem dos 6 pacotes, depois os checksums, e só então extrair.
+**Acceptance criteria:**
+- [ ] `--self-test` rc=0 no macOS e num container Linux (GNU tar)
+- [ ] A versão anterior do script reprova no mesmo container, só no caso "package tampered"
