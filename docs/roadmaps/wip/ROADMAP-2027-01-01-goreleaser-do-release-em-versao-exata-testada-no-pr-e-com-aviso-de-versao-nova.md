@@ -1,0 +1,91 @@
+---
+status: wip
+date: 2027-01-01
+req: "docs/req/REQ-2027-01-01-goreleaser-do-release-em-versao-exata-testada-no-pr-e-com-aviso-de-versao-nova.md"
+squad: "hades-tf, ares-tf"
+---
+
+# Roadmap: GoReleaser do release em versão exata, testada no PR e com aviso de versão nova
+
+> Created: 2027-01-01 | Status: wip
+
+## Context
+<!-- Derived from REQ: REQ-2027-01-01-goreleaser-do-release-em-versao-exata-testada-no-pr-e-com-aviso-de-versao-nova.md -->
+Issue #724. Decisão: `docs/adr/ADR-2027-01-01-goreleaser-do-release-em-versao-exata-testada-no-pr-e-com-aviso-de-versao-nova.md` (D1–D5).
+
+REQ: docs/req/REQ-2027-01-01-goreleaser-do-release-em-versao-exata-testada-no-pr-e-com-aviso-de-versao-nova.md
+
+## Acceptance Criteria
+- [ ] AC1–AC6 da REQ atendidos, cada um com evidência medida
+- [ ] Wave 0 auditada antes da Wave 1
+- [ ] AC7 medido depois do merge
+
+## Status Legend
+⬜ Pending · 🔄 In progress · ✅ Done · ❌ Blocked
+
+## Wave 0 — Threat model
+> Dependencies: none. Blocks all implementation.
+
+### ML-0A — Threat model do GoReleaser fixado e do aviso
+**Status:** 🔄 In progress
+**Agente:** hades-tf
+**Files affected:** `docs/seguranca/2027-01-01-wave0-goreleaser-fixado.md`
+**Actions:** enumeração fechada dos sítios, ameaças medidas, alvos de falsificação nos dois sentidos, resíduo declarado e contrato
+para a Wave 1.
+**Acceptance criteria:**
+- [ ] As quatro seções respondidas com evidência
+- [ ] Nenhuma linha de implementação escrita
+**Wave gates:**
+```bash
+test -s docs/seguranca/2027-01-01-wave0-goreleaser-fixado.md
+```
+
+## Wave 1 — Implementação (2 MLs em paralelo)
+> Dependencies: Wave 0 auditada. Os dois MLs não compartilham arquivo.
+
+### ML-1A — Versão exata, release simulado no PR e gate
+**Status:** ⬜ Pending
+**Agente:** ares-tf
+**Files affected:** `.tool-versions`, `.github/workflows/release.yml`, `.github/workflows/quality.yml`, `scripts/check-goreleaser-snapshot.sh`, `internal/generators/goreleaser_pin_test.go`
+**Acceptance criteria:**
+- [ ] AC1, AC2 e AC3 da REQ, com a frase de reconciliação por teste novo
+
+### ML-1B — Aviso de versão nova
+**Status:** ⬜ Pending
+**Agente:** ares-tf
+**Files affected:** `.github/workflows/goreleaser-update-notice.yml`, `scripts/goreleaser-update-notice.py`, `Makefile`, `docs/cli-parity.md`
+**Acceptance criteria:**
+- [ ] AC4 (menos a execução real, que é o AC7), AC5 e a documentação do AC6
+**Wave gates:**
+```bash
+test -s .tool-versions
+go build ./...
+go test ./internal/generators/ ./internal/pathguard/ -count=1
+python3 scripts/check-workflow-yaml.py
+python3 scripts/goreleaser-update-notice.py --self-test
+```
+
+## Wave 2 — Red team
+> Dependencies: Wave 1.
+
+### ML-2A — Red team
+**Status:** ⬜ Pending
+**Agente:** hades-tf
+**Files affected:** `docs/seguranca/2027-01-01-redteam-goreleaser-fixado.md`
+**Acceptance criteria:**
+- [ ] O gate e o aviso foram atacados nos dois sentidos, com veredito escrito
+**Wave gates:**
+```bash
+test -s docs/seguranca/2027-01-01-redteam-goreleaser-fixado.md
+```
+
+## Wave 3 — Fechamento
+> Dependencies: Wave 2.
+
+### ML-3A — `make quality`, CI e PR
+**Status:** ⬜ Pending
+**Agente:** zeus-tf
+**Files affected:** `docs/roadmaps/`, `docs/req/`
+**Acceptance criteria:**
+- [ ] `make quality` rc=0 e CI verde
+- [ ] O PR leva `Closes #724`
