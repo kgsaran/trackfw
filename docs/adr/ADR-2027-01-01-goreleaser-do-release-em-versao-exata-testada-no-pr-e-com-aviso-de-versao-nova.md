@@ -35,14 +35,16 @@ Aprovada pelo KG em 2027-01-01.
   chave deixar de existir. Ignorar o rc do `check` criaria um gate que nunca reprova.
 - **D4. Aviso de versão nova.** Um workflow semanal abre uma issue quando há uma versão estável mais nova que a fixada, publicada
   há pelo menos 7 dias. A espera dá tempo para uma versão defeituosa ou comprometida ser retirada. Pré-release e nightly não
-  contam. Não se abre uma segunda issue para a mesma versão.
+  contam. Não se abre uma segunda issue para a mesma versão. Só contam
+  as issues abertas pelo próprio workflow: o repositório é público, e uma issue de terceiro não pode calar o aviso.
 - **D5. Gate.** Um teste Go reprova `latest`, faixa, versão ausente ou duplicada, e um passo da action fora da forma do D1.
 
 ## Consequences
 - Uma versão nova do GoReleaser só entra por um PR que altera o `.tool-versions` e passa pelo release simulado.
 - Alguém ainda abre o PR: com o `GITHUB_TOKEN`, um PR aberto por workflow não dispara o CI.
 - **Resíduo aceito:**
-  - a publicação em si (GitHub, Homebrew) continua sem teste antes da tag;
+  - a publicação em si (GitHub, Homebrew) continua sem teste antes da tag. O release simulado também não confere os
+    `extra_files`; por isso o teste Go confere que os arquivos existem;
   - o `cosign` não é instalado, então a confiança é na imutabilidade da release e no `checksums.txt`;
   - o GitHub desliga workflows agendados de repositório público depois de 60 dias sem atividade;
   - a chave `brews` está obsoleta; migrar muda a instalação pelo Homebrew e é outro trabalho.

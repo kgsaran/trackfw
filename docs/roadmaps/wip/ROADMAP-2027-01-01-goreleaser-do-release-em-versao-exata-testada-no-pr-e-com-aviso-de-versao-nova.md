@@ -17,7 +17,7 @@ REQ: docs/req/REQ-2027-01-01-goreleaser-do-release-em-versao-exata-testada-no-pr
 
 ## Acceptance Criteria
 - [ ] AC1–AC6 da REQ atendidos, cada um com evidência medida
-- [ ] Wave 0 auditada antes da Wave 1
+- [x] Wave 0 auditada antes da Wave 1
 - [ ] AC7 medido depois do merge
 
 ## Status Legend
@@ -27,24 +27,28 @@ REQ: docs/req/REQ-2027-01-01-goreleaser-do-release-em-versao-exata-testada-no-pr
 > Dependencies: none. Blocks all implementation.
 
 ### ML-0A — Threat model do GoReleaser fixado e do aviso
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** hades-tf
 **Files affected:** `docs/seguranca/2027-01-01-wave0-goreleaser-fixado.md`
 **Actions:** enumeração fechada dos sítios, ameaças medidas, alvos de falsificação nos dois sentidos, resíduo declarado e contrato
 para a Wave 1.
 **Acceptance criteria:**
-- [ ] As quatro seções respondidas com evidência
-- [ ] Nenhuma linha de implementação escrita
+- [x] As quatro seções respondidas com evidência
+- [x] Nenhuma linha de implementação escrita
 **Wave gates:**
 ```bash
 test -s docs/seguranca/2027-01-01-wave0-goreleaser-fixado.md
 ```
 
-## Wave 1 — Implementação (2 MLs em paralelo)
-> Dependencies: Wave 0 auditada. Os dois MLs não compartilham arquivo.
+**Auditoria do arquiteto (2027-01-01):** aprovada. O escape por BOM foi reproduzido com a regra da action em Node. O contrato da
+seção 5 vale para a Wave 1, com um ajuste: a conferência dos `extra_files` (item 5) fica no teste Go, que já tem parser YAML, e
+não no script.
+
+## Wave 1 — Implementação
+> Dependencies: Wave 0 auditada. É sequencial: o `Makefile` e o `docs/cli-parity.md` do ML-1B citam o script e o teste do ML-1A.
 
 ### ML-1A — Versão exata, release simulado no PR e gate
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Agente:** ares-tf
 **Files affected:** `.tool-versions`, `.github/workflows/release.yml`, `.github/workflows/quality.yml`, `scripts/check-goreleaser-snapshot.sh`, `internal/generators/goreleaser_pin_test.go`
 **Acceptance criteria:**
@@ -53,6 +57,7 @@ test -s docs/seguranca/2027-01-01-wave0-goreleaser-fixado.md
 ### ML-1B — Aviso de versão nova
 **Status:** ⬜ Pending
 **Agente:** ares-tf
+**Dependencies:** ML-1A.
 **Files affected:** `.github/workflows/goreleaser-update-notice.yml`, `scripts/goreleaser-update-notice.py`, `Makefile`, `docs/cli-parity.md`
 **Acceptance criteria:**
 - [ ] AC4 (menos a execução real, que é o AC7), AC5 e a documentação do AC6
@@ -63,6 +68,10 @@ go build ./...
 go test ./internal/generators/ ./internal/pathguard/ -count=1
 python3 scripts/check-workflow-yaml.py
 python3 scripts/goreleaser-update-notice.py --self-test
+bash scripts/check-goreleaser-snapshot.sh --self-test
+bash scripts/check-parity-contract-coverage.sh
+bash scripts/check-output-encoding-declared.sh
+bash scripts/check-orphan-gates.sh
 ```
 
 ## Wave 2 — Red team
