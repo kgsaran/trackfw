@@ -87,7 +87,15 @@ if [ "$MODE" = "run" ]; then
 
     listed=$(awk -v n="$name" 'NF == 2 && length($1) == 64 && $2 == n { c++ } END { print c + 0 }' "$dist/checksums.txt")
     [ "$listed" -eq 1 ] || die "checksums.txt does not list $name exactly once"
+  done
 
+  # O checksum vem antes da extração: o GNU tar recusa pacote com bytes a mais e o
+  # bsdtar aceita; extraindo primeiro, a corrupção vira "binário fora da raiz".
+  # $SHA_CHECK sem aspas de propósito: "shasum -a 256" são três palavras.
+  sums=$(cd "$dist" && $SHA_CHECK -c checksums.txt 2>&1) || die "checksum mismatch: $sums"
+
+  for platform in $PLATFORMS; do
+    name="trackfw_${version}_${platform}.tar.gz"
     binary=trackfw
     case "$platform" in windows_*) binary=trackfw.exe ;; esac
     mkdir "$work/$platform"
@@ -97,9 +105,6 @@ if [ "$MODE" = "run" ]; then
       die "$name: $binary is not a non-empty regular file"
     fi
   done
-
-  # $SHA_CHECK sem aspas de propósito: "shasum -a 256" são três palavras.
-  sums=$(cd "$dist" && $SHA_CHECK -c checksums.txt 2>&1) || die "checksum mismatch: $sums"
 
   [ -s "$dist/homebrew/Formula/trackfw.rb" ] || die "Homebrew formula is missing or empty"
 
