@@ -90,10 +90,6 @@ bash scripts/check-orphan-gates.sh
 **Files affected:** `docs/seguranca/2027-01-01-redteam-goreleaser-fixado.md`
 **Acceptance criteria:**
 - [x] O gate e o aviso foram atacados nos dois sentidos, com veredito escrito
-**Wave gates:**
-```bash
-test -s docs/seguranca/2027-01-01-redteam-goreleaser-fixado.md
-```
 
 **Auditoria do arquiteto (2027-01-01):** aceito. Nenhum bloqueante. Os achados 1 a 4, 6 e 7 e dois resíduos baratos vão para o ML-2B.
 
@@ -111,6 +107,7 @@ workflow do aviso.
 - [x] As três mudanças legítimas do achado 4 passam
 **Wave gates:**
 ```bash
+test -s docs/seguranca/2027-01-01-redteam-goreleaser-fixado.md
 go test ./internal/generators/ ./internal/pathguard/ -count=1
 python3 scripts/goreleaser-update-notice.py --self-test
 bash scripts/check-parity-contract-coverage.sh
