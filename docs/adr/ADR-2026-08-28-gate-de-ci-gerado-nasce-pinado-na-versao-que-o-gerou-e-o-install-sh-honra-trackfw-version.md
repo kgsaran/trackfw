@@ -184,7 +184,7 @@ O `trackfw update` corrige isso, e a nota de release precisa avisar.
   reprova até o teste passar a ler o `action.yml` dela. Hoje não existe nenhuma.
 - **Resíduo aceito:**
   - o teste confere forma e coerência, não a autenticidade do SHA; num PR do Dependabot, isso é da revisão humana;
-  - o `goreleaser-action` está fixado, mas baixa o GoReleaser `version: latest`;
+  - o `goreleaser-action` está fixado, mas baixa o GoReleaser `version: latest` (tratado na #724, `ADR-2027-01-01-goreleaser-do-release-em-versao-exata`);
   - o `pypa/gh-action-pypi-publish` executa uma imagem por tag de registry;
   - os passos `run:` que instalam ferramentas sem versão fixa, exceto os do `release.yml` (complemento de 2026-12-31).
 

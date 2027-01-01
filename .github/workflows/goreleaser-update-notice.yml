@@ -1,0 +1,31 @@
+# Issue #724: the release runs the GoReleaser version pinned in .tool-versions.
+# This job opens an issue when a newer stable version is at least 7 days old.
+name: GoReleaser update notice
+
+on:
+  schedule:
+    - cron: "17 12 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+# One run at a time, so a manual run sees the issue of the scheduled one.
+concurrency:
+  group: goreleaser-update-notice
+  cancel-in-progress: false
+
+jobs:
+  notice:
+    # Forks must not open issues.
+    if: github.repository == 'kgsaran/trackfw'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: python3 scripts/goreleaser-update-notice.py
+        env:
+          GH_TOKEN: ${{ github.token }}
