@@ -19,7 +19,7 @@ agora, antes da próxima tag, mantém pequena a distância entre a versão testa
 Nas notas, nada muda a nossa configuração. A mudança de nome e e-mail do autor no changelog só vale para `use: github`, que não usamos.
 
 ## Acceptance Criteria
-- [ ] **AC1:** o `.tool-versions` passa a `goreleaser 2.20.7`, e nenhum outro arquivo de produto, workflow ou teste muda.
+- [x] **AC1:** o `.tool-versions` passa a `goreleaser 2.20.7`, e nenhum outro arquivo de produto, workflow ou teste muda.
 - [x] **AC2:** a procedência da v2.20.7 foi conferida: release imutável, checksum do pacote Linux e diferença para a v2.20.6 lida
   nos pontos que usamos (archives, checksums, brew, changelog, git), com atenção ao e-mail do autor nas notas.
 - [ ] **AC3:** no PR, o job `goreleaser-snapshot` instala a 2.20.7 e aprova os 6 pacotes, e o CI fica verde.

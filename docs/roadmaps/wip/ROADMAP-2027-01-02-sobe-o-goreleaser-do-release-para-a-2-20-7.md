@@ -48,13 +48,13 @@ quem barra é a revisão do PR, que é de uma linha.
 > Dependencies: Wave 0 auditada.
 
 ### ML-1A — Troca da versão
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** ares-tf
 **Files affected:** `.tool-versions`
 **Actions:** trocar `goreleaser 2.20.6` por `goreleaser 2.20.7`. Os `2.20.6` nos testes e no autoteste são dados de exemplo e ficam.
 **Acceptance criteria:**
-- [ ] AC1 da REQ
-- [ ] `goreleaser_pin_test.go` passa, e o aviso em `--dry-run` responde `nenhuma versao estavel acima de v2.20.7`
+- [x] AC1 da REQ
+- [x] `goreleaser_pin_test.go` passa, e o aviso em `--dry-run` responde `nenhuma versao estavel acima de v2.20.7`
 
 **Wave gates:**
 ```bash
@@ -67,7 +67,7 @@ python3 scripts/goreleaser-update-notice.py --self-test
 > Dependencies: Wave 1.
 
 ### ML-2A — CI e PR
-**Status:** ⬜ Pending
+**Status:** 🔄 In progress
 **Agente:** zeus-tf
 **Files affected:** `docs/roadmaps/`, `docs/req/`, `docs/agents-working-context/`
 **Acceptance criteria:**
