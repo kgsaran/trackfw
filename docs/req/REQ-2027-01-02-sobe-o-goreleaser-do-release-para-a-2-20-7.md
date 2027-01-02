@@ -16,11 +16,11 @@ roadmap: "docs/roadmaps/wip/ROADMAP-2027-01-02-sobe-o-goreleaser-do-release-para
 Issue #730, aberta pelo aviso semanal. O `.tool-versions` fixa a v2.20.6, e a v2.20.7, só de correções, saiu em 2026-12-22. Subir
 agora, antes da próxima tag, mantém pequena a distância entre a versão testada e a atual.
 
-Nas notas, nada muda a nossa configuração. Um efeito possível: o changelog da release passa a tirar nome e e-mail do autor do commit.
+Nas notas, nada muda a nossa configuração. A mudança de nome e e-mail do autor no changelog só vale para `use: github`, que não usamos.
 
 ## Acceptance Criteria
 - [ ] **AC1:** o `.tool-versions` passa a `goreleaser 2.20.7`, e nenhum outro arquivo de produto, workflow ou teste muda.
-- [ ] **AC2:** a procedência da v2.20.7 foi conferida: release imutável, checksum do pacote Linux e diferença para a v2.20.6 lida
+- [x] **AC2:** a procedência da v2.20.7 foi conferida: release imutável, checksum do pacote Linux e diferença para a v2.20.6 lida
   nos pontos que usamos (archives, checksums, brew, changelog, git), com atenção ao e-mail do autor nas notas.
 - [ ] **AC3:** no PR, o job `goreleaser-snapshot` instala a 2.20.7 e aprova os 6 pacotes, e o CI fica verde.
 - [ ] **AC4:** o PR leva `Closes #730`.
