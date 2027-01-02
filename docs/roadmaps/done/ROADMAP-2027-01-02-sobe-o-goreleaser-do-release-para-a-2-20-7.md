@@ -1,5 +1,5 @@
 ---
-status: wip
+status: done
 date: 2027-01-02
 req: "docs/req/REQ-2027-01-02-sobe-o-goreleaser-do-release-para-a-2-20-7.md"
 squad: "hades-tf, ares-tf"
@@ -7,7 +7,7 @@ squad: "hades-tf, ares-tf"
 
 # Roadmap: sobe o GoReleaser do release para a 2.20.7
 
-> Created: 2027-01-02 | Status: wip
+> Created: 2027-01-02 | Status: done
 
 ## Context
 <!-- Derived from REQ: REQ-2027-01-02-sobe-o-goreleaser-do-release-para-a-2-20-7.md -->
@@ -15,7 +15,7 @@ REQ: docs/req/REQ-2027-01-02-sobe-o-goreleaser-do-release-para-a-2-20-7.md
 
 ## Acceptance Criteria
 <!-- Consolidated criteria for this roadmap. Detail per ML in the waves below. -->
-- [ ] AC1–AC4 da REQ atendidos, cada um com evidência medida
+- [x] AC1–AC4 da REQ atendidos, cada um com evidência medida
 - [x] Wave 0 auditada antes da Wave 1
 
 ## Status Legend
@@ -67,9 +67,11 @@ python3 scripts/goreleaser-update-notice.py --self-test
 > Dependencies: Wave 1.
 
 ### ML-2A — CI e PR
-**Status:** 🔄 In progress
+**Status:** ✅ Done
 **Agente:** zeus-tf
 **Files affected:** `docs/roadmaps/`, `docs/req/`, `docs/agents-working-context/`
 **Acceptance criteria:**
-- [ ] CI verde, com a 2.20.7 instalada no `goreleaser-snapshot`
-- [ ] O PR leva `Closes #730`
+- [x] CI verde, com a 2.20.7 instalada no `goreleaser-snapshot`
+- [x] O PR leva `Closes #730`
+
+**Fechamento (2027-01-02):** PR #732 mergeado (`ca1ad1dd`), com 25 de 25 checks verdes. A issue #730 fechou pelo merge.
